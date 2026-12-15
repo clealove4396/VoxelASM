@@ -1,8 +1,4 @@
-<p align="center">
-  <a href="README.md"><b>English</b></a>
-  &nbsp;·&nbsp;
-  <a href="README.zh-CN.md"><b>简体中文</b></a>
-</p>
+[**English**](README.md) · [**简体中文**](README.zh-CN.md)
 
 # VoxelASM
 
