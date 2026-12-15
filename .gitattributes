@@ -1,0 +1,17 @@
+# 文本文件统一 LF、UTF-8；二进制资源不做转换
+* text=auto eol=lf
+
+*.asm   text eol=lf
+*.ps1   text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
+*.yml   text eol=lf
+
+*.png   binary
+*.bin   binary
+*.exe   binary
+*.obj   binary
+*.jar   binary
+*.zip   binary
+*.rgba  binary

@@ -1,0 +1,24 @@
+# build artifacts
+build/*.obj
+build/*.exe
+build/*.pdb
+build/*.ilk
+build/*.map
+build/*.py
+
+# run logs, saves, raw frame dumps
+logs/
+*.rgba
+
+# Minecraft's own files are never distributed; atlases and sounds are generated
+assets/client-*.jar
+assets/atlas.bin
+assets/blocks/
+assets/sfx/
+*.zip
+
+# python cache / editor
+tools/__pycache__/
+.vs/
+.vscode/
+*.user
