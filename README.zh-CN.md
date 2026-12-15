@@ -1,6 +1,7 @@
 <p align="center">
-  <a href="README.md"><img src="docs/lang-en.svg" alt="Read in English" height="30"></a>
-  <img src="docs/lang-zh.svg" alt="简体中文（当前）" height="30">
+  <a href="README.md"><b>English</b></a>
+  &nbsp;·&nbsp;
+  <a href="README.zh-CN.md"><b>简体中文</b></a>
 </p>
 
 # VoxelASM
