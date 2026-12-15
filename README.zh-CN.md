@@ -1,4 +1,4 @@
-[**English**](README.md) · [**简体中文**](README.zh-CN.md)
+<a href="README.md"><img src="https://img.shields.io/badge/English-1f6feb?style=for-the-badge" alt="English"></a> <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-e05d44?style=for-the-badge" alt="简体中文"></a>
 
 # VoxelASM
 

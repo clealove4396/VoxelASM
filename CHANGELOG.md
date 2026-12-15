@@ -60,5 +60,5 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 **Docs**
 
 - Bilingual READMEs (English + 简体中文) with a one-click language switch at the very
-  top (two plain links: English · 简体中文); screenshots, architecture notes, NOTICE
-  and license exception documented.
+  top: two shields.io button badges (English · 简体中文) linking to each README;
+  screenshots, architecture notes, NOTICE and license exception documented.
