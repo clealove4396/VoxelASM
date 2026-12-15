@@ -1,6 +1,7 @@
 ; ============================================================================
-;  MCASM - Minecraft 1.7.10 rewrite in x86-64 assembly
-;  M1: voxel chunk (16x64x16) + face-culled meshing + display list
+;  VOXELASM - Minecraft 1.7.10-style voxel sandbox in x86-64 assembly
+;  (comments carry historical milestone tags from the incremental build-up;
+;   they document design decisions, the numbers themselves are not important)
 ;
 ;  No CRT. NASM x64 / Win64 ABI / Win32 + opengl32.
 ;  All Win32/GL entry points are resolved at startup (imports_init) and called
@@ -47,7 +48,7 @@ bits 64
 ; inventory panel dimensions: one place for the counts, so the hit test, the
 ; cell drawing and the recipe row cannot drift apart
 %define INVCELLS             15
-%define INVGRID              16    ; 4x4 cells drawn (13 blocks, 3 empty)
+%define INVGRID              16    ; 4x4 cells drawn (15 blocks, 1 empty)
 %define NRECIPE              12
 %define BTNCOLS              3
 %define GIVEMAX              384    ; 6 stacks: /give is a debug door, not a cheat
@@ -415,13 +416,18 @@ _start:
     ;      positions wins over the generated ring
     call pig_init
 
-    ; ---- interactive mode only: pick up the save file. selftest / playtest runs
-    ;      must not read the player's world (isInteractive holds the playtest
-    ;      flag - the name is backwards, see NOTES-M9), so gate on both flags
+    ; ---- interactive mode only: pick up the save file. selftest, playtest and
+    ;      grab/photo runs must not read the player's world (isInteractive holds
+    ;      the playtest flag - the name is backwards), so gate on all of them:
+    ;      otherwise a screenshot would depend on what was played before.
     cmp  qword [rsp+0x30], 0        ; selftest
     jne  .no_autoload
     cmp  dword [isInteractive], 0   ; playtest
     jne  .no_autoload
+    lea  rcx, [szGrab]
+    call cmd_has
+    test eax, eax
+    jnz  .no_autoload
     call world_load
     test eax, eax
     jz   .no_autoload
@@ -477,7 +483,7 @@ _start:
 
 .pd_end:
 
-    ; ---- "text" argument: draw the font specimen (see tools/verify_text.py)
+    ; ---- "text" argument: draw the font specimen (used by the glyph-table check)
     lea  rcx, [szTextArg]
     call cmd_has                    ; M86: whole-word match (was a substring scan)
     test eax, eax
@@ -487,7 +493,7 @@ _start:
 .pt_end:
 
     ; ---- "stock" argument: preload a demo bag so the hotbar counts and the
-    ;      inventory panel can be photographed (see scripts/shots.ps1 notes)
+    ;      inventory panel can be photographed (the screenshot script lists all poses)
     lea  rcx, [szStockArg]
     call cmd_has                    ; M86: whole-word match (was a substring scan)
     test eax, eax
@@ -750,6 +756,20 @@ _start:
     movss xmm0, [pointSix]
     movss [mineProg], xmm0
 .no_hold_arg:
+    ; ---- "nohud": hide the HUD for a clean landscape screenshot
+    lea  rcx, [szNoHudArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_nohud
+    mov  dword [photoNoHud], 1
+.no_nohud:
+    ; ---- "nomobs": hide the herd for a clean landscape screenshot
+    lea  rcx, [szNoMobsArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_nomobs
+    mov  dword [mobCount], 0
+.no_nomobs:
     ; ---- "cows": stand the first cow on the ground two blocks in front of the
     ;      aimed block, facing away from the camera, so a photo shows one (M46)
     lea  rcx, [szCowsArg]
@@ -1354,7 +1374,7 @@ _start:
     WINAPI GetCursorPos
     mov  eax, [pt]
     sub  eax, [centerX]
-    ; deadzone: SetCursorPos rounds, so a few pixels of残差 would otherwise
+    ; deadzone: SetCursorPos rounds, so a few pixels of cursor jitter would otherwise
     ; spin the view every frame without anyone touching the mouse
     cmp  eax, 1
     jg   .mldx
@@ -2093,6 +2113,31 @@ _start:
     cmp  byte [rdx+rax], 'C'
     jne  .inv_craft_bad
     cmp  byte [rdx+rax+5], ' '
+    jne  .inv_craft_bad
+    ; ---- valid /time: 0 = midnight, 50 = noon, 100 = midnight again; the
+    ;      clock is restored afterwards so later probes see the same day
+    mov  eax, [chatCount]
+    mov  [rsp+0x68], eax            ; snapshot for the +3 line delta
+    movss xmm0, [dayTime]
+    movss [probeTmp], xmm0
+    lea  rcx, [szProbeTime0]
+    call chat_exec
+    cmp  dword [dayTime], 0x3F400000   ; 0.75 = midnight
+    jne  .inv_craft_bad
+    lea  rcx, [szProbeTime50]
+    call chat_exec
+    cmp  dword [dayTime], 0x3E800000   ; 0.25 = noon
+    jne  .inv_craft_bad
+    lea  rcx, [szProbeTime100]
+    call chat_exec
+    cmp  dword [dayTime], 0x3F400000   ; 0.75 again
+    jne  .inv_craft_bad
+    movss xmm0, [probeTmp]
+    movss [dayTime], xmm0
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+0x68]
+    add  ecx, 3                     ; exactly the three valid /time replies
+    cmp  eax, ecx
     jne  .inv_craft_bad
     jmp  .inv_craft_done
 .inv_craft_bad:
@@ -4640,7 +4685,11 @@ _start:
     mov  ecx, GL_LIGHTING
     WINAPI glDisable
     call draw_block_outline
+    ; ---- "nohud": landscape screenshots without the HUD
+    cmp  dword [photoNoHud], 0
+    jne  .no_hud_draw
     call draw_hud
+.no_hud_draw:
 
     ; ---- pixel readback on the final selftest frame
     cmp  qword [rsp+0x30], 0
@@ -4840,6 +4889,15 @@ _start:
     and  eax, [reloadOk]
     and  eax, [placeOk]
     and  eax, [posOk]
+    and  eax, [pickupOk]
+    and  eax, [regenOk]
+    and  eax, [nightOk]
+    and  eax, [burnOk]
+    and  eax, [rainOk]
+    and  eax, [snowOk]
+    and  eax, [armorOk]
+    and  eax, [mobDropOk]
+    and  eax, [saveBakOk]
     test eax, eax
     jnz  .st_chosen
     mov  dword [runFail], 1
@@ -7765,7 +7823,7 @@ handle_pause_click:
 ; 64 glyphs, one byte per row, bit 0 = leftmost of the five columns, top row
 ; first. Low case is folded to upper case in char_draw, because five columns
 ; cannot hold a descender and every label the HUD shows is short enough to
-; shout. tools/gen_font.py regenerates the table if it ever needs restyling.
+; shout. A small generator can rebuild the table if it ever needs restyling.
 ;
 ; The renderer used to carry digits only: every interface that wanted to say
 ; something had to invent a colour marker instead of a word. Now menus, the
@@ -8631,7 +8689,7 @@ handle_inventory:
     jl   .iv_hit
     jmp  .iv_click
 .iv_hit_btn:
-    ; ---- M38/M53: buttons are a 3-wide grid, three rows deep (9 recipes)
+    ; ---- buttons are a 3-wide grid, four rows deep (12 recipes)
     mov  eax, r12d
     sub  eax, INVGRID
     xor  edx, edx
@@ -9561,10 +9619,8 @@ chat_exec:
     jz   .ce_craft
     lea  rcx, [r12+5]               ; past "/time"
     call chat_skip_space
-    ; ---- M84: the argument must be a non-empty run of digits (0..100) with
-    ;      nothing but spaces after it.  Before this, "/time " / "/time x"
-    ;      parsed 0 and set midnight with TIME SET, and "/time 50x" set 50;
-    ;      "/time" alone did not even match the "/time " needle.
+    ; ---- the argument must be a non-empty run of digits (0..100) with nothing
+    ;      but spaces after it; 0 = midnight, 50 = noon (see the mapping below)
     mov  al, [rcx]
     cmp  al, '0'
     jb   .ce_time_bad
@@ -9576,8 +9632,17 @@ chat_exec:
     jne  .ce_time_bad
     cmp  eax, 100
     ja   .ce_time_bad
+    ; ---- the argument is a percentage of the day starting at midnight:
+    ;      0 = midnight, 50 = noon, 100 = midnight again. dayTime runs 0..1
+    ;      from midnight-and-a-half, so dayTime = ((v + 75) mod 100) / 100.
+    ;      Integer mod + float divide keeps 0/50/100 exact (no 0.01 rounding).
+    add  eax, 75
+    cmp  eax, 100
+    jb   .ce_time_mod
+    sub  eax, 100
+.ce_time_mod:
     cvtsi2ss xmm0, eax
-    mulss xmm0, [milli]
+    divss xmm0, [hundred]
     movss [dayTime], xmm0
     lea  rcx, [szChatTime]
     call chat_add_line
@@ -10035,7 +10100,7 @@ draw_chat:
 
 ; ---------------------------------------------------------------------------
 ; draw_text_probe - the font's own regression test. `grab text` renders the
-;   whole table over whatever the camera sees; tools/verify_text.py then checks
+;   whole table over whatever the camera sees; a glyph-table check then verifies
 ;   every lit and unlit cell of every glyph against the bitmap in this file, so
 ;   "the letters look fine" is not the evidence, a diff is.
 ; ---------------------------------------------------------------------------
@@ -10381,8 +10446,8 @@ WndProc:
 
 ; ============================================================================
 section .data
-szClass     db "MCASMClass", 0
-szTitle     db "MCASM - voxel sandbox in x64 assembly", 0
+szClass     db "VoxelASMClass", 0
+szTitle     db "VoxelASM - voxel sandbox in x64 assembly", 0
 szLogPath   db "logs\m0.log", 0
 szLogSrvPath db "logs\net-server.log", 0
 szDumpPath  db "logs\m0.rgba", 0
@@ -10428,6 +10493,8 @@ szSteadyArg db "steady", 0
 szBuildArg  db "build", 0
 szHoldArg   db "hold", 0
 szCowsArg   db "cows", 0
+szNoMobsArg db "nomobs", 0          ; hide mobs for a clean screenshot
+szNoHudArg  db "nohud", 0           ; hide the HUD for a landscape screenshot
 szHillsArg  db "hills", 0
 szArmorArg  db "armor", 0
 szEatArg    db "eat", 0
@@ -10469,11 +10536,11 @@ rainSunDim dd 0.88
 lightSky   dd 0.55             ; M61 lightning: sky -> white fraction
 lightAmb   dd 0.35             ; M61 lightning: ambient lift
 burnPitch  dd -0.18             ; M59 "burn" photo pitch
-szDemoLine1 db "WELCOME TO MCASM - THE FONT IS MINE", 0
+szDemoLine1 db "WELCOME TO VOXELASM", 0
 szDemoLine2 db "T OPENS CHAT  /HELP LISTS COMMANDS", 0
 szDemoLine3 db "ESC PAUSES, M MUTES, F3 IS THE DEBUG OVERLAY", 0
-szDemoLine4 db "M68: NIGHT SKY - LOOK UP AFTER DARK", 0
-szDemoInput db "HELLO THERE", 0
+szDemoLine4 db "/CRAFT 9 CRAFTS A LEATHER TUNIC", 0
+szDemoInput db "/CRAFT 9", 0
 szProbeChat db "HELLO FROM THE OTHER SIDE", 0
 szLongrun   db "longrun", 0
 szDump      db "dump", 0
@@ -10482,6 +10549,7 @@ szMatPath   db "logs\matdump.bin", 0
 grabMode    dd 0
 photoBreak  dd 0                  ; M90: "break" photo, force a dig at frame 100
 photoHit    dd 0                  ; M92: "hit" photo, punch the cow at frame 100
+photoNoHud  dd 0                  ; hide the HUD (landscape shots)
 photoFlee   dd 0                  ; M101: "flee" photo, punch at frame 96 and let it run
 szGrabPath  db "logs\grab.rgba", 0
 szShotPath  db "logs\shot.rgba", 0
@@ -10557,7 +10625,7 @@ btnBg      dd 0.14
 btnPadX    dd 0.043
 btnPadY    dd 0.003
 btnSize    dd 0.034
-; ---- M37: five recipes. Each has up to two inputs with counts and one output
+; ---- M37: twelve recipes. Each has up to two inputs with counts and one output
 ;      with a count, because MC's stick/pick recipes are 1 -> N and 2 -> 1.
 recipeIn   dd 5, 4, 9, 10, 10, 9, 10, 9, 4, 20, 9, 13  ; log/sand/cobble/planks/planks/cobble/planks/cobble/sand/leather/cobble/sandstone
 recipeIn2  dd 0, 0, 0, 0, 16, 16, 0, 0, 0, 0, 6, 0      ; second input (0 = none) / stick (16) / leaves (6)
@@ -10600,7 +10668,7 @@ szCreateFileA db "CreateFileA", 0
 szWriteFileN  db "WriteFile", 0
 szCloseHandleN db "CloseHandle", 0
 
-strHead  db "MCASM selftest", 13, 10, "frames=", 0
+strHead  db "VOXELASM selftest", 13, 10, "frames=", 0
 strMs    db 13, 10, "elapsed_ms=", 0
 strPf    db 13, 10, "pf=", 0
 strDepth db " depth=", 0
@@ -10781,7 +10849,7 @@ szCmdHelp   db "/help", 0
 szChatGiven db "GAVE BLOCKS", 0
 szChatTp    db "TELEPORTED", 0
 szChatTime  db "TIME SET", 0
-szChatHelp  db "/GIVE B N  /TP X Y Z  /TIME 0-100  /CRAFT N OR NAME", 0
+szChatHelp  db "/HELP /GIVE B N /TP X Y Z /TIME 0-100 (0=NIGHT 50=NOON) /CRAFT N/NAME", 0
 szChatUnknown db "UNKNOWN COMMAND", 0
 szChatBadGive db "GIVE NEEDS BLOCK 1-15 AND COUNT", 0
 szChatBadTp   db "TP NEEDS X Y Z", 0
@@ -10812,6 +10880,9 @@ szProbeCraftJunk3 db "/craft 3.5", 0     ; M99: decimal tail
 szProbeTimeWrap db "/time 4294967296", 0   ; M82: overflowed /time -> help text, time kept
 szProbeTimeEmpty db "/time", 0              ; M84: no digits -> help text, time kept
 szProbeTimeJunk db "/time 50x", 0           ; M84: trailing junk -> help text, time kept
+szProbeTime0   db "/time 0", 0      ; valid: midnight
+szProbeTime50  db "/time 50", 0     ; valid: noon
+szProbeTime100 db "/time 100", 0    ; valid: midnight again
 szProbeGiveBig db "/give 9 5000", 0
 szProbeTp   db "/tp 30 26 30", 0
 szProbeTpFar db "/tp 5000 9000 5000", 0
@@ -11017,7 +11088,7 @@ strFont  db 13, 10, "font_glyphs=", 0
 strProbe db " text_probe=", 0
 strLen   db 13, 10, "len=", 0
 strStatusOk   db 13, 10, "status=OK", 13, 10, 0
-strStatusFail db 13, 10, "status=FAIL (see load_ok/reload_ok/place_ok/pos_ok)", 13, 10, 0
+strStatusFail db 13, 10, "status=FAIL (one or more checks failed; see the fields in this log)", 13, 10, 0
 
 align 16
 matProj:

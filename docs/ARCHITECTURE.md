@@ -21,17 +21,19 @@ a single executable; there is no CRT and no C/C++ code anywhere.
 
 ## Main loop
 
-`main.asm` runs a fixed-step loop:
+`main.asm` runs one loop for all modes. Scripted runs (`selftest`, `selftest playtest`,
+`grab`) use a fixed step so they are deterministic; interactive play uses the real
+elapsed time.
 
 ```
 tick entities/world  →  run input/photo/selftest probes for the frame number
                      →  render one frame  →  present/read back  →  next frame
 ```
 
-The frame counter drives the playtest probes (for example `frame 100` digs, `frame 113`
-hits a mob, `frame 119` kills it), so a self-test run is deterministic and reproducible.
-`grab` mode freezes time and camera for the same reason; screenshots are real frames, not
-mock-ups.
+The frame counter drives the playtest probes (for example `frame 100` digs, frames 112–117
+keep the first zombie on the player, `frame 118` records the bite, `frame 119` hits a
+mob), so a self-test run is reproducible. `grab` mode freezes time and camera, ignores
+any existing save, and writes one real frame; screenshots are not mock-ups.
 
 Each frame renders in this order (see `main.asm` around the render block):
 
@@ -73,17 +75,20 @@ Each frame renders in this order (see `main.asm` around the render block):
 
 ## Save format
 
-`world.asm` owns a compact binary format: a `MCASM…` magic, fixed header (player pose,
-clock, selected slot, armour HP), an RLE block section, then dropped items and mob types.
-Saving writes a temporary file and renames it over the target (atomic on Windows),
-keeping the previous file as `.bak`; loading accepts the older MCASM3–8 layouts and
-remaps the dropped-item ids when needed.
+`world.asm` owns a compact binary format: a `MCASM…` magic (the historical project name
+is kept in the format for compatibility; the current magic is `MCASM8`), a fixed header
+(player pose, clock, selected slot, armour HP), an RLE block section, then dropped items
+and mob types. Saving writes a temporary file and renames it over the target (atomic on
+Windows), keeping the previous file as `.bak`; the loader also accepts MCASM3–7 layouts
+and remaps dropped-item ids when needed.
 
 ## Multiplayer
 
-`net.asm` is a small TCP protocol on port 27777: the server owns the world and mobs and
-broadcasts block changes; the client sends its own block edits and interpolates remote
-state. Reconnects retry every two seconds.
+`net.asm` is a small TCP protocol on port 27777. One server serves one peer at a time.
+Block edits, player positions and chat are exchanged; each instance simulates its own
+mobs, so herds are not synchronised. There is no authentication, the server binds all
+interfaces, and remote positions are applied directly (no interpolation). Reconnects
+retry every 120 frames.
 
 ## UI, text and commands
 
@@ -109,6 +114,7 @@ whole argument strictly (digits, whole line, range) and never change state on ba
 
 The self-test harness lives in `main.asm`: `selftest` renders/reads back pixels;
 `selftest playtest` additionally runs scripted gameplay probes (dig, place, inventory,
-craft, armour, AI, save round-trip, commands, weather, day/night) and prints a one-line
-report (`status=OK`, 100+ fields) to `logs\m0.log`. `grab` photo mode uses the same
-deterministic frame loop to capture single frames for screenshot verification.
+craft, armour, AI, save round-trip, commands, weather, day/night) and writes a multi-line
+report to `logs\m0.log`: `status=OK` is the AND of every gated probe flag, and the
+process exit code is 0 only then. `grab` photo mode uses the same deterministic frame
+loop to capture single frames for screenshot verification.

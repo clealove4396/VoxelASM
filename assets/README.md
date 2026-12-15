@@ -4,7 +4,7 @@ Runtime assets are **not** distributed with this repository.
 
 | Path | What it is |
 |---|---|
-| `atlas.bin` | 128×128 RGBA texture atlas, baked by `tools/make_atlas.ps1` on every build |
+| `atlas.bin` | 128×128 RGBA texture atlas, baked by `tools/make_atlas.ps1` when the eleven textures are present |
 | `blocks/` | Optional: 11 block textures unpacked from a Minecraft 1.7.10 client jar |
 | `sfx/` | Eight WAV effects, synthesised by `tools/make_sfx.ps1` when missing |
 | `client-1.7.10.jar` | Optional: your own Minecraft 1.7.10 client jar |

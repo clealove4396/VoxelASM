@@ -1,6 +1,6 @@
 ; ============================================================================
-;  world.asm - 3x3 chunk world (48 x 64 x 48), face-culled meshing, textures
-;  Display lists 1..9 (list id = cz*3 + cx + 1).
+;  world.asm - 5x5 chunk world (80 x 64 x 80), face-culled meshing, textures
+;  One display list per opaque chunk plus one for the transparent pass.
 ;  index = (y * WZ + z) * WX + x
 ; ============================================================================
 default rel
@@ -1869,7 +1869,7 @@ world_load:
     ; ---- the stored player position has to be inside the world. Walking past
     ;      the edge used to be saved as-is, and every later session then started
     ;      outside the map: the camera sat in the void and nothing ever blocked
-    ;      it, which reads exactly like a broken collision system (NOTES-M9).
+    ;      it, which reads exactly like a broken collision system (an old save/load edge case).
     ;      A bad position is simply ignored, so the spawn the caller already
     ;      computed stays in place.
     movss xmm0, [rsi+16]

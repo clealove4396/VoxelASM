@@ -4,7 +4,7 @@ build/*.exe
 build/*.pdb
 build/*.ilk
 build/*.map
-build/*.py
+*.tmp
 
 # run logs, saves, raw frame dumps
 logs/

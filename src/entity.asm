@@ -1,5 +1,5 @@
 ; ============================================================================
-;  entity.asm - M10 entities: one wandering pig
+;  entity.asm - mobs (pig, cow, zombie), dropped items, damage, mob save section
 ;
 ;  The pig is a small box-built mob: body, head and four legs drawn from
 ;  immediate quads (the 1.7.10 atlas has no pig skin that would fit this

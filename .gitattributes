@@ -1,4 +1,4 @@
-# 文本文件统一 LF、UTF-8；二进制资源不做转换
+# text files are LF/UTF-8; binaries are left alone
 * text=auto eol=lf
 
 *.asm   text eol=lf

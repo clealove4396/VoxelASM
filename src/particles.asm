@@ -372,7 +372,7 @@ particles_draw:
 ;   colour pcR/G/B (same face windings as the mob draw_box; culling is turned
 ;   OFF by particles_draw around the whole batch, and back on after glEnd, so
 ;   the top/bottom faces show from above too - see the M90 pitfall in
-;   NOTES-M90).  Called from particles_draw with a proper 32-byte home area.
+;   the pool contract).  Called from particles_draw with a proper 32-byte home area.
 ; ---------------------------------------------------------------------------
 %macro CVERT 3
     movss xmm0, [pcX]

@@ -1,8 +1,13 @@
 # VoxelASM build script  (NASM + MinGW-w64 ld, no CRT)
-#  1. regenerate src/imports.asm from tools/gen_imports.py
-#  2. assemble every src\*.asm (test_* excluded)
+#  1. encoding guard, texture atlas/item icons, sound effects, import table,
+#     50 static table-size checks
+#  2. assemble every src\*.asm
 #  3. link with kernel32 only - all other APIs are resolved at runtime
 $ErrorActionPreference = 'Stop'
+
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    throw "git not found: the encoding guard uses 'git ls-files'. Install Git for Windows and make sure git.exe is on PATH."
+}
 $root  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $nasm  = Join-Path $root 'tools\nasm-2.16.03\nasm.exe'
 # ---- where is MinGW-w64?  Set VOXELASM_MINGW to the install root (the folder
@@ -20,6 +25,9 @@ $lib   = Join-Path $mingw 'x86_64-w64-mingw32\lib'
 
 if (-not (Test-Path $nasm)) { throw "nasm not found: $nasm" }
 if (-not (Test-Path $ld))   { throw "ld not found: $ld" }
+if (-not (Test-Path (Join-Path $lib 'libkernel32.a'))) {
+    throw "MinGW-w64 import library missing: expected $(Join-Path $lib 'libkernel32.a'). VOXELASM_MINGW must point at a MinGW-w64 root that has x86_64-w64-mingw32/lib/libkernel32.a."
+}
 
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'build') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'logs')  | Out-Null
@@ -71,7 +79,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 2. assemble
-$srcs = Get-ChildItem (Join-Path $root 'src') -Filter *.asm | Where-Object { $_.Name -notlike 'test_*' }
+$srcs = Get-ChildItem (Join-Path $root 'src') -Filter *.asm
 $objs = @()
 foreach ($s in $srcs) {
     $obj = Join-Path $root ("build\" + $s.BaseName + '.obj')

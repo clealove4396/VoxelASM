@@ -37,16 +37,21 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
   death drops and fleeing when hit; night spawning.
 - Binary saves with atomic writes, `.bak` backups and migration from older save formats;
   separate single-player, playtest and server saves.
-- TCP multiplayer on port 27777 with world/block synchronisation and reconnect.
+- TCP multiplayer on port 27777: one peer per server, block/player/chat synchronisation,
+  reconnect every 120 frames; mobs are simulated per instance and are not synced.
 
 **Chat and commands**
 
-- `/help`, `/give`, `/tp`, `/time`, `/craft`, all parsed as whole arguments with strict
-  error handling and no side effects on bad input.
+- `/help`, `/give`, `/tp`, `/time`, `/craft`; numeric arguments are validated over the
+  whole line with no side effects on bad input. `/time` uses 0 = midnight, 50 = noon,
+  100 = midnight again.
 
 **Verification**
 
-- `selftest playtest`: deterministic 120-frame run with 100+ assertions covering meshes,
-  digging, inventory, crafting, armour, mob AI, saves, commands, weather and day/night.
-- `grab` photo mode for reproducible, pixel-verified screenshots (all README screenshots
-  are real frames captured with it).
+- `selftest playtest`: deterministic 120-frame run with scripted gameplay probes; the
+  report goes to `logs\m0.log` and `status=OK` (exit code 0) requires every gated probe
+  flag to pass, covering meshes, digging, inventory, crafting, armour, mob AI, saves,
+  commands, weather and day/night.
+- `grab` photo mode for reproducible, pixel-verified screenshots; it ignores existing
+  saves and supports `stock` (demo bag), `nomobs` (hide mobs) and `nohud` (hide the HUD).
+  `tools/shots.ps1` regenerates all 18 screenshots.
