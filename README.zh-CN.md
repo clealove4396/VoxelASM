@@ -1,3 +1,8 @@
+<p align="center">
+  <a href="README.md"><img src="docs/lang-en.svg" alt="Read in English" height="30"></a>
+  <img src="docs/lang-zh.svg" alt="简体中文（当前）" height="30">
+</p>
+
 # VoxelASM
 
 **用纯 x86-64 汇编（NASM）从零重写的 Minecraft 1.7.10 风格体素沙盒。**
@@ -5,8 +10,6 @@
 Windows x64 · 无 CRT · 无游戏引擎 · 一个约 177 KB 的单文件 exe。
 
 **v0.1.0** — 首个公开预览（2026-12-15） · [更新日志](CHANGELOG.md)（英文）
-
-[English README](README.md)
 
 ![树梢上方的白天](docs/screenshots/01-sun-clouds-treetops.png)
 

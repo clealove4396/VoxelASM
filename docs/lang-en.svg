@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="30" viewBox="0 0 108 30" role="img" aria-label="English">
+  <defs>
+    <linearGradient id="en" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b8cf8"/>
+      <stop offset="1" stop-color="#1f6feb"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="107" height="29" rx="6" fill="url(#en)" stroke="#63a4ff" stroke-opacity="0.55"/>
+  <text x="54" y="20" text-anchor="middle" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="12.5" font-weight="700" fill="#ffffff" letter-spacing="1.5">ENGLISH</text>
+</svg>

@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/lang-en.svg" alt="English (current)" height="30">
+  <a href="README.zh-CN.md"><img src="docs/lang-zh.svg" alt="阅读中文版" height="30"></a>
+</p>
+
 # VoxelASM
 
 **A Minecraft 1.7.10-style voxel sandbox, rewritten from scratch in pure x86-64 assembly.**
@@ -5,8 +10,6 @@
 Windows x64 · no CRT · no game engine · one ~177 KB executable.
 
 **v0.1.0** — first public preview (2026-12-15) · [Changelog](CHANGELOG.md)
-
-[中文说明 / Chinese README](README.zh-CN.md)
 
 ![Daytime over the treetops](docs/screenshots/01-sun-clouds-treetops.png)
 

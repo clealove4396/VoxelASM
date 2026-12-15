@@ -7,7 +7,7 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 
 **Platform**
 
-- x64 Windows executable, ~176 KB, links against `kernel32` only; Win32, OpenGL 1.1 and
+- x64 Windows executable, ~177 KB, links against `kernel32` only; Win32, OpenGL 1.1 and
   winsock are resolved at startup with `LoadLibraryA` + `GetProcAddress`.
 - Build pipeline: NASM + MinGW-w64 `ld`, with encoding checks, texture-atlas baking,
   generated sound effects and 50 static table-size checks.
@@ -31,7 +31,8 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 - Procedural hills, ponds, beaches and oak trees; 15 block types.
 - Digging and placing with tool hardness/durability, mineable checks, item drops and
   pickup.
-- 6-slot hotbar/inventory, 12 crafting recipes with a workbench gate, two-row recipe UI.
+- 6-slot hotbar plus a 4×4 inventory/crafting panel; 12 recipes in a 3×4 button grid
+  (only the stone pick needs a nearby workbench).
 - Apples and porkchops heal; natural regeneration, fall damage, death and respawn; armour.
 - Pigs, cows and zombies with wandering, hunting, biting, daylight burning, knockback,
   death drops and fleeing when hit; night spawning.
@@ -55,3 +56,9 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 - `grab` photo mode for reproducible, pixel-verified screenshots; it ignores existing
   saves and supports `stock` (demo bag), `nomobs` (hide mobs) and `nohud` (hide the HUD).
   `tools/shots.ps1` regenerates all 18 screenshots.
+
+**Docs**
+
+- Bilingual READMEs (English + 简体中文) with a one-click language switch at the very
+  top (two local SVG badges, no external badge service); screenshots, architecture
+  notes, NOTICE and license exception documented.
