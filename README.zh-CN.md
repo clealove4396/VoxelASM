@@ -4,6 +4,8 @@
 
 Windows x64 · 无 CRT · 无游戏引擎 · 一个约 176 KB 的单文件 exe。
 
+**v0.1.0** — 首个公开预览（2026-12-15） · [更新日志](CHANGELOG.md)
+
 [English README](README.md)
 
 ![世界与山丘](docs/screenshots/01-world-hills.png)

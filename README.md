@@ -4,6 +4,8 @@
 
 Windows x64 · no CRT · no game engine · one ~176 KB executable.
 
+**v0.1.0** — first public preview (2026-12-15) · [Changelog](CHANGELOG.md)
+
 [中文说明 / Chinese README](README.zh-CN.md)
 
 ![World and hills](docs/screenshots/01-world-hills.png)
