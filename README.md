@@ -12,133 +12,92 @@ Windows x64 · no CRT · no game engine · one ~357 KB executable.
 
 ## Why this exists
 
-Lately it feels like everyone is rewriting Minecraft in Rust. The author thought Rust
-wasn't cool enough, so the obvious next step was to rewrite it in **assembly** — no CRT,
-no engine, no third-party libraries, just NASM and the Windows API. It turned out to be
-*much* slower than expected, but it is playable now: terrain, digging and building,
-crafting, mobs, weather, day/night, saving and multiplayer all run on bare x86-64
-assembly.
+Lately it seems like everyone is rewriting Minecraft in Rust. The author decided Rust wasn't cool enough, so the obvious next step was to rewrite it in **assembly** — no CRT, no engine, no third-party libraries, just NASM and the Windows API. It turned out to be *much* slower going than expected, but it is playable now: terrain, digging and building, crafting, mobs, weather, day/night, saving and multiplayer all run on bare x86-64 assembly.
 
 Rust rewrites are great, by the way. This one is just for fun.
 
 ## What's inside
 
-- About **42,000 lines of x86-64 assembly** (including a generated ~1,150-line Win32 /
-  OpenGL / winsock import table).
-- No C/C++ runtime and no third-party libraries: Win32, OpenGL 1.1 and winsock are all
-  resolved at startup with `LoadLibraryA` + `GetProcAddress`; the executable links
-  against `kernel32` only.
-- World **80 × 64 × 80**, meshed in 16×16 chunks; 1280×720 window (1264×681 client area,
-  the size of the screenshots).
-- `build\voxelasm.exe` is about **357 KB** (365,925 bytes); assets, logs and saves use
-  relative paths, so the repo builds and runs from any directory.
-- Everything on screen — terrain meshes, sky, clouds, rain and snow, particles, mobs,
-  arrows, HUD and the bitmap font — is generated or drawn by assembly code. Sound
-  effects are synthesised at build time by `tools/make_sfx.ps1`.
+- About **43,000 lines of x86-64 assembly** (43,064 lines, including a generated ~1,170-line Win32 / OpenGL / winmm / winsock import table).
+- No C/C++ runtime and no third-party libraries: Win32 / GDI, OpenGL 1.1, winmm and winsock are all resolved at startup with `LoadLibraryA` + `GetProcAddress`; the executable links against `kernel32` only.
+- World **80 × 64 × 80**, meshed in 16×16 chunks; a 1280×720 window (1264×681 client area, the size of the screenshots).
+- `build\voxelasm.exe` is about **357 KB** (365,925 bytes); assets, logs and saves all use relative paths, so the project builds and runs from any checkout directory.
+- Everything on screen — terrain meshes, sky, clouds, rain and snow, particles, mobs, arrows, HUD and the bitmap font — is generated or drawn directly by assembly code. Sound effects are synthesised at build time by `tools/make_sfx.ps1`.
 
 ## Features
 
 ### Rendering
 
-- Chunked face-culling meshes (16×16 chunks), sky-light and shadowed faces, fog,
-  transparent water and glass, block outline.
-- Sky: day/night gradient, a blocky sun, a blocky moon, stars; horizontal cloud layers
-  that drift with time and turn grey and thicker in rain or snow.
-- Weather: rain streaks, ground splashes, thunderstorms and lightning; snowflakes and
-  settled snow specks; overcast dimming with edge fade-in/out.
-- Particles: 10 debris cubes per broken block, mob hit/death puffs, arrow hits, with
-  gravity, shrinking and per-block colours.
-- HUD: hotbar, hearts, inventory and crafting panel, armour icons, chat scrollback,
-  floating toasts, F3 debug overlay.
+- 16×16 chunk meshes with face culling; lighting graded for sunlit and shaded faces; fog; transparent water and glass; block outline.
+- Sky: day/night gradient, a blocky sun, a blocky moon, stars; horizontal cloud layers drift over time and turn greyer and thicker in rain or snow.
+- Weather: rain streaks, ground splashes, thunderstorms and lightning; snowflakes and settled snow specks; overcast dimming, with rain and snow fading in and out at the edges of a weather window.
+- Particles: 10 debris cubes per broken block, plus puffs from mob hits/deaths and arrow hits; they fall under gravity, shrink over time and take on block or mob colours.
+- HUD: hotbar, health bar, inventory and crafting panel, armour icons, chat scrollback, floating toasts, F3 debug overlay.
 
 ### World and gameplay
 
-- Procedural terrain: hills, ponds, beaches, oak trees; **16 block types** (grass, dirt,
-  stone, sand, log, leaves, water, glass, planks, cobblestone, workbench, stone bricks,
-  sandstone, mossy cobblestone, chiselled sandstone, wool).
-- Digging and placing with tool hardness and durability, mineable checks, item drops and
-  pickup. Newly dropped items cannot be picked up for about 40 ticks.
-- 6-slot hotbar plus a 4×4 inventory panel; 12 crafting recipes in a 3×4 button grid
-  (only the stone pick needs a nearby workbench); leather tunic repair with leather.
-- Food and health: apples and porkchops heal, natural regeneration, fall damage, death
-  and respawn; armour adds extra hit points.
-- **Eight mob types**: pigs, cows, sheep, zombies, creepers, skeletons, spiders and
-  chickens. Pigs/cows/sheep wander, flee when hit and drop food or wool; zombies hunt
-  and burn in daylight; creepers hiss, fuse for 1.5 s and explode; skeletons shoot
-  arrows; spiders lunge and bite; passive chickens roam and also spawn naturally during
-  the day. Night spawning is capped at 16 mobs.
-- **Movement and inventory quality-of-life**: Ctrl+W sprint (1.3×), Shift sneak (0.3×,
-  no dry jump, edge guard), number keys 1–6 select hotbar slots, mouse wheel cycles
-  non-empty slots, middle-click picks the aimed block into a matching hotbar slot,
-  Q drops one selected item and Shift+Q drops the whole selected stack (partial on a full
-  drop pool).
-- Saving: binary save with atomic write (temp file → rename), `.bak` backup, and a
-  loader that also accepts the older MCASM3–7 layouts. Single-player, playtest and server
-  saves are kept separate.
+- Procedural terrain: hills, ponds, beaches, oak trees; **16 block types** (grass, dirt, stone, sand, log, leaves, water, glass, planks, cobblestone, workbench, stone bricks, sandstone, mossy cobblestone, chiselled sandstone, wool).
+- Digging and placing with block hardness, tool durability, what-can-and-cannot-be-mined rules, item drops and pickup. Block and mob drops can be picked up immediately.
+- 6-slot hotbar. Press `E` for the inventory panel: a 4×4 block picker lists the 16 blocks (stocked blocks get icons; clicking one selects its hotbar slot), and below it are 12 crafting recipes in a 3-column × 4-row grid (only the stone pick needs a nearby workbench). Leather can repair a leather tunic on right-click.
+- Food and health: apples and porkchops heal, natural regeneration, fall damage, death and respawn; armour reduces damage and loses armour points as it does.
+- **Eight mob types**: pigs, cows, sheep, zombies, creepers, skeletons, spiders and chickens. Pigs, cows and sheep wander, flee when hit and drop porkchops, leather and wool respectively; zombies hunt, bite and burn in daylight; creepers approach, light a 1.5-second fuse and explode; skeletons fire arrows; spiders lunge and bite in melee; chickens are passive, also spawn naturally during the day (up to four chickens in total) and drop nothing. The mob table holds at most 16 mobs.
+- **Movement and inventory quality of life**: Ctrl+W sprints (1.3×); Shift sneaks (0.3×, cannot jump, and stops you walking off a ledge); keys `1`–`6` select hotbar slots directly; the mouse wheel cycles through non-empty slots; middle-click switches to the hotbar slot holding the aimed block, if you have it; `Q` drops one item and `Shift+Q` drops the whole stack (only as many as fit when the drop pool is full), with a ~40-tick pickup delay.
+- Saving: binary save with atomic write (temp file → rename), `.bak` backup, and a loader that also accepts the older MCASM3–7 layouts. Single-player, playtest and server saves are kept separate.
 
 ### Multiplayer (experimental)
 
-- TCP on port 27777: `server` waits for **one** peer, `connect [ip]` joins (default
-  127.0.0.1, retries every 120 frames).
+- TCP on port 27777: `server` waits for **one** peer, `connect [ip]` joins (default 127.0.0.1, retries every 120 frames).
 
   ```powershell
   .\build\voxelasm.exe server      # in one window
   .\build\voxelasm.exe connect     # in a second window (same machine)
   ```
 
-- Blocks edited on either side, player positions and chat are synchronised. Each side
-  simulates its own mobs, so the herds are not synchronised. There is no authentication;
-  the server listens on all interfaces, so use it only on a trusted network.
+- Blocks edited on either side, player positions and chat are synchronised. Each side simulates its own mobs, so the herds are not synchronised. There is no authentication; the server listens on all interfaces, so use it only on a trusted network.
 
 ### Chat and commands
 
-- `T` opens chat, which doubles as the debug console: `/help`, `/give`, `/tp`, `/time`,
-  `/craft`, `/summon`, `/weather`, `/fill`, `/heal`, `/clear`.
-- Numeric arguments are validated over the whole line (digits, optional spaces, then end
-  of line); bad input changes no state. Prefix forms without a space such as `/time50`
-  or `/give9 7` are accepted where documented.
-- `Up`/`Down` recalls the last 8 submitted inputs, preserving and restoring the draft
-  being typed.
+- `T` opens chat, which doubles as the debug console: `/help`, `/give`, `/tp`, `/time`, `/craft`, `/summon`, `/weather`, `/fill`, `/heal`, `/clear`.
+- Numeric arguments must be complete non-negative decimal integers (leading and trailing spaces allowed, nothing after them); invalid input changes no game state. Prefix forms without a space — such as `/time50`, `/give9 7` and `/craft3` — are still accepted; `/summon`, `/weather` and `/fill` require a space after the command name.
+- `Up`/`Down` recalls the last 8 submitted inputs and preserves and restores the draft being typed.
 
 | Command | Action |
 |---|---|
 | `/help` | print the two-line command overview |
-| `/give <item 1..23> <count>` | add real blocks, items or tools to the inventory (count 1–384; all-or-nothing on a full bag) |
-| `/tp <x> <y> <z>` | teleport to cell centres; each axis accepts a non-negative absolute integer or a relative `~`, `~N`, `~-N`, mixed freely; results clamp to the world |
-| `/time <0..100 or name>` | day/night progress: `0` = midnight, `50` = noon, `100` = midnight; names `day`/`noon` → 0.25, `dusk` → 0.50, `night`/`midnight` → 0.75, `dawn` → 0.00 |
-| `/craft <n or name>` | craft recipe 0–11 or by output name; no argument prints the recipe list |
-| `/summon <mob>` | spawn `pig`/`zombie`/`cow`/`sheep`/`creeper`/`skeleton`/`spider`/`chicken` near the player |
+| `/give <item 1..23> <count>` | add real blocks, items or tools to the hotbar (count 1–384; rejected as a whole if they do not fit) |
+| `/tp <x> <y> <z>` | teleport to a block cell (x/z at the cell centre, y at the feet cell); each axis takes a non-negative absolute integer or a relative `~`, `~N`, `~-N` based on the current cell, mixed freely; results clamp to the map bounds |
+| `/time <0..100 or name>` | set the time of day: numeric `0` = midnight, `50` = noon, `100` = midnight again; case-insensitive names: `day`/`noon` = `50`, `dusk` = `75`, `night`/`midnight` = `0` or `100`, `dawn` = `25` |
+| `/craft <number or name>` | craft recipe 0–11 or by output name (case-insensitive, spaces allowed); no argument prints the recipe list |
+| `/summon <mob>` | spawn one `pig`/`zombie`/`cow`/`sheep`/`creeper`/`skeleton`/`spider`/`chicken` in front of the player |
 | `/weather <clear/rain/snow>` | force clear, rainy or snowy weather |
-| `/fill <x1> <y1> <z1> <x2> <y2> <z2> <id> [replaceId]` | fill up to 512 blocks; optional `replaceId` (0 = only air) limits which existing blocks change |
-| `/heal` | restore health to 20 and reset regeneration delay; takes no arguments |
-| `/clear` | clear the hotbar and inventory; takes no arguments |
+| `/fill <x1> <y1> <z1> <x2> <y2> <z2> <id> [replaceId]` | fill a box with block `id` (at most 512 cells); optional `replaceId` (0 = only air) limits which blocks are replaced; coordinates must be in the map, and ids must be real blocks (1–15, 23) |
+| `/heal` | restore health to 20 and reset the natural-regeneration timer; takes no arguments |
+| `/clear` | empty all 6 hotbar slots; takes no arguments |
 
-### Movement and controls
+### Controls
 
 | Input | Action |
 |---|---|
 | `W A S D` | move |
 | `Ctrl` + `W` | sprint (1.3×) |
-| `Shift` | sneak (0.3×, no dry jump, edge guard) |
+| `Shift` | sneak (0.3×; `Space` cannot jump; stops you walking off a ledge) |
 | `Space` | jump |
 | Mouse | look |
 | Left button | dig / attack |
 | Right button | place / use |
-| Middle button | pick aimed block into hotbar |
+| Middle button | switch to the hotbar slot that already holds the aimed block |
 | Wheel | cycle non-empty hotbar slots |
-| `1`–`6` | select hotbar slot directly |
-| `Q` / `Shift+Q` | drop one item / drop the selected stack |
+| `1`–`6` | select a hotbar slot directly |
+| `Q` / `Shift+Q` | drop one item / drop the whole stack |
 | `E` | inventory and crafting panel |
 | `T` | chat; `Up`/`Down` browse recent input |
-| `ESC` | pause menu (continue / quit — quitting saves) |
-| `M` | mute |
+| `ESC` | pause menu (`CONTINUE` / `QUIT` — quitting saves) |
+| `M` | toggle mute |
 | `F3` | debug overlay |
 
 ## Screenshots
 
-Real frames from `grab`, captured at 1264×681 (the client area). The block textures are
-from a separately installed Minecraft 1.7.10 client — they are **not** distributed with this
-repository; see [NOTICE](NOTICE.md) and the legal notes below.
+The screenshots on this page (01–17 and 19–22) are real gameplay frames captured by the built-in `grab` mode at 1264×681 (the client area). Except for screenshot 18, the block textures come from a separately installed Minecraft 1.7.10 client — they are **not** distributed with this repository; see [NOTICE](NOTICE.md) and the legal notes below.
 
 | | |
 |---|---|
@@ -153,28 +112,22 @@ repository; see [NOTICE](NOTICE.md) and the legal notes below.
 | ![Creeper](docs/screenshots/19-creeper.png) | ![Skeleton](docs/screenshots/20-skeleton.png) |
 | ![Spider](docs/screenshots/21-spider.png) | ![Chicken](docs/screenshots/22-chicken.png) |
 
-All 22 screenshots (including the procedural-atlas fallback) are in
-[`docs/screenshots/`](docs/screenshots/).
+Screenshot 18, [`18-procedural-atlas.png`](docs/screenshots/18-procedural-atlas.png), shows the procedural atlas used when no Minecraft textures are available and contains no Mojang assets. All 22 screenshots are in [`docs/screenshots/`](docs/screenshots/).
 
 ## How to play
 
-You start empty-handed on a generated island. Punch a tree to collect logs, craft them
-into planks (`/craft 0` or the crafting panel), craft sticks, place a workbench, then
-craft a stone pick and start mining. Night brings zombies and other hostile mobs; build a
-shelter before dark. Sheep drop wool when hit. The crafting panel lives behind `E`;
-every recipe's output is shown on its button.
+You start empty-handed on a procedurally generated island. Punch a tree to collect logs, craft them into planks (`/craft 0` or the crafting panel), craft sticks, place a workbench, then craft a stone pick and start mining. Night brings zombies, creepers, skeletons and spiders; build a shelter before dark. Killing sheep gives wool. Press `E` for the inventory/crafting panel; every recipe button shows its output.
 
 ## Build
 
 Requirements:
 
 - Windows 10/11 x64
-- **Git** on `PATH` (the encoding guard scans tracked files)
+- **Git** on `PATH` (the encoding check scans tracked files)
 - PowerShell 5.1+
 - Python 3 on `PATH`
-- MinGW-w64: `ld.exe` plus `x86_64-w64-mingw32\lib\libkernel32.a` (set `VOXELASM_MINGW` to
-  the install root, i.e. the folder that contains `bin\ld.exe`, or put `ld.exe` on `PATH`)
-- NASM 2.16 — bundled at `tools/nasm-2.16.03/nasm.exe`, nothing to install
+- MinGW-w64: `ld.exe` plus `x86_64-w64-mingw32\lib\libkernel32.a`. Set `VOXELASM_MINGW` to the install root (the folder containing `bin\ld.exe`), or put `ld.exe` on `PATH`
+- NASM 2.16 — bundled at `tools/nasm-2.16.03/nasm.exe`; nothing to install
 
 ```powershell
 $env:VOXELASM_MINGW = 'C:\mingw64'
@@ -183,21 +136,17 @@ $env:VOXELASM_MINGW = 'C:\mingw64'
 
 Output: `build\voxelasm.exe` (365,925 bytes).
 
-`build.ps1` performs, in order: text-encoding check → bake the texture atlas → generate
-item icons → synthesise missing sound effects → generate the import table → 57 table-size
-checks → assemble `src/*.asm` with NASM → link with `ld -lkernel32`.
+`build.ps1` runs, in order: text-encoding check → bake the texture atlas → paint item icons → synthesise missing or broken sound effects → generate the import table → 57 static table-size checks → assemble `src/*.asm` with NASM → link with `ld -lkernel32`.
 
-**It builds and runs without any Minecraft assets**: when the 1.7.10 textures are missing
-it falls back to the procedural atlas (screenshot 18). If you own a Minecraft 1.7.10
-client, you can unpack its block textures for the familiar look:
+**It builds and runs without any Minecraft assets**: when the 1.7.10 textures are missing it falls back to the procedural atlas (see [screenshot 18](docs/screenshots/18-procedural-atlas.png)). If you own a Minecraft 1.7.10 client, you can unpack its block textures:
 
 ```powershell
-python tools\unpack_blocks.py      # extracts 11 block textures from assets\client-1.7.10.jar
-.\build.ps1                        # rebake the atlas
+copy <your 1.7.10 client.jar> assets\client-1.7.10.jar
+python tools\unpack_blocks.py      # extracts 11 block textures
+.\build.ps1                        # rebakes the atlas
 ```
 
-> Run the executable from the repository root: it uses relative paths for `assets\` and
-> writes to `logs\`.
+> Run the executable from the repository root: it uses relative paths for `assets\` and writes to `logs\`.
 
 ## Self-test and photo mode
 
@@ -213,16 +162,15 @@ python tools\unpack_blocks.py      # extracts 11 block textures from assets\clie
 .\build\voxelasm.exe grab stock chicken      # chicken close-up
 ```
 
-`selftest`/`selftest playtest` are GUI-subsystem binaries, so they print nothing to the
-console: read `logs\m0.log` (`status=OK|FAIL`, one field per check) and the exit code
-(0 = all gated checks passed). The playtest covers meshes, digging/placing, inventory,
-crafting, mobs and projectiles, weather, day/night, commands, chat history and saves.
+`selftest`/`selftest playtest` are GUI-subsystem programs, so they print nothing to the console: read `logs\m0.log` (`status=OK|FAIL`, one field per check) and the exit code (0 = all gated checks passed). The playtest covers meshes, digging and placing, inventory, crafting, mobs and projectiles, weather, day/night, commands, chat history and saves.
 
-Regenerate all README screenshots:
+Regenerate all 22 screenshots:
 
 ```powershell
-powershell -File tools\shots.ps1      # needs build\voxelasm.exe; real textures optional
+powershell -File tools\shots.ps1      # needs build\voxelasm.exe
 ```
+
+Without real textures, `shots.ps1` overwrites all 22 with the procedural-atlas versions; with them, it regenerates the textured versions.
 
 Convert a single RGBA dump:
 
@@ -245,37 +193,29 @@ src/
   snow.asm        snow
   particles.asm   block/mob/arrow debris particle pool
   net.asm         TCP multiplayer
-  imports.asm     generated Win32/OpenGL/winsock import table
-tools/            build, atlas, sound, import-table, table-check and screenshot scripts
-                  (the bundled NASM lives here too)
+  imports.asm     generated Win32/OpenGL/winmm/winsock import table
+tools/            build, texture baking/unpacking, item icons, sound, import-table,
+                  table-check and screenshot scripts (the bundled NASM lives here too)
 assets/           runtime assets (Minecraft's original assets are not distributed here)
 docs/             screenshots and architecture notes
 build.ps1         one-shot build
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module responsibilities, the
-rendering pipeline and the save format.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module responsibilities, the rendering pipeline and the save format.
 
 ## Assets and legal notes
 
-- This repository contains **no Minecraft / Mojang asset files** — no client jar, no
-  textures, no sound files, no fonts. Sound effects are synthesised by a script; the font
-  is a bitmap table generated by code.
-- The screenshots in `docs/screenshots/` are in-game captures made with textures from a
-  separately installed Minecraft 1.7.10 client. Those textures belong to Mojang; the screenshots are included
-  for demonstration only and are **not** covered by the MIT license. They must not be
-  reused as texture assets. See [NOTICE](NOTICE.md).
-- Without any Minecraft assets the game uses a procedural atlas and runs just the same.
-- This is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
-  Minecraft is a trademark of Mojang Studios.
+- This repository contains **no Minecraft / Mojang asset files** — no client jar, no textures, no sound files, no fonts. Sound effects are synthesised by a script; the font is a bitmap table generated by code.
+- Except for `18-procedural-atlas.png` (the procedural fallback), the screenshots in `docs/screenshots/` are in-game captures made with block textures from a separately installed Minecraft 1.7.10 client. Those textures belong to Mojang; the relevant screenshots are included for demonstration only and are **not** covered by the MIT license. They must not be reused as texture assets. See [NOTICE](NOTICE.md).
+- Without any Minecraft assets, the game uses the procedural atlas and still builds and runs normally.
+- This is an unofficial fan project, not affiliated with Mojang Studios or Microsoft. Minecraft is a trademark of Mojang Studios.
 
 ## License
 
-The source code is open source under the [MIT license](LICENSE). Screenshots and any
-third-party assets are excluded from that license (see [NOTICE](NOTICE.md)).
+The source code is open source under the [MIT license](LICENSE). The bundled NASM binary follows its own BSD 2-clause license (see `tools/nasm-2.16.03/LICENSE`), and the screenshots are outside the MIT license (see [NOTICE](NOTICE.md)).
 
 ## Acknowledgements
 
-- [NASM](https://www.nasm.us/) (BSD license) — the assembler
+- [NASM](https://www.nasm.us/) (BSD 2-clause license) — the assembler
 - MinGW-w64 — the `ld` linker
 - Minecraft 1.7.10 — the target and inspiration for this project
