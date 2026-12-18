@@ -43,6 +43,7 @@ global rainOn, rainT, rainFade, lightning, rainFreeze, rain_tick, rain_draw
 extern pEyeX, pEyeY, pEyeZ
 extern fwdX, fwdZ            ; camera forward x/z, refreshed by main each frame
 extern dayTime
+extern weatherForce          ; M126: runtime-only override (0 natural, 1 clear, 2 rain, 3 snow)
 extern world_surface_top     ; M74: shared landing surface (was world_get_block)
 extern play_sfx             ; M61: thunder (index 7)
 
@@ -97,6 +98,19 @@ section .text
 ; ---------------------------------------------------------------------------
 rain_tick:
     sub  rsp, 40
+    ; ---- M126: forced-weather override.  weatherForce==0 keeps the original
+    ;      dayTime-window logic below untouched.  clear(1)/snow(3) take the
+    ;      original dry tail; rain(2) forces wet with fade 1 and then shares
+    ;      the original clock/freeze/lightning/thunder tail.
+    mov  eax, [weatherForce]
+    test eax, eax
+    jz   .rt_natural
+    cmp  eax, 2
+    jne  .rt_dry
+    mov  dword [rainOn], 1
+    mov  dword [rainFade], 0x3F800000
+    jmp  .rt_clock
+.rt_natural:
     movss xmm1, [dayTime]
     comiss xmm1, [rainStart]
     jb   .rt_dry
@@ -114,6 +128,7 @@ rain_tick:
     maxss xmm2, xmm3
     minss xmm2, [rOne]
     movss [rainFade], xmm2
+.rt_clock:
     cmp  dword [rainFreeze], 0
     jne  .rt_light
     movss xmm1, [rainT]

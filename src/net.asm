@@ -33,6 +33,7 @@ bits 64
 %define NT_PLAYER 2
 %define NT_HELLO  3
 %define NT_CHAT   4
+%define B_WOOL    23               ; M105: real block id, shared with the item space
 
 extern p_WSAStartup, p_WSACleanup, p_socket, p_bind, p_listen, p_accept
 extern p_connect, p_send, p_recv, p_closesocket, p_ioctlsocket
@@ -384,8 +385,12 @@ net_apply_block:
     push rbx
     sub  rsp, 48
     ; ---- M36 review: never store or echo a block id the tables cannot index
-    cmp  r9d, 15                    ; M57: blocks 0..15
+    ; ---- M105: accept real blocks 0..15 and wool 23; item ids 16..22 and
+    ;      24+ are not blocks and become air.
+    cmp  r9d, 15
     jbe  .nab_id_ok
+    cmp  r9d, B_WOOL
+    je   .nab_id_ok
     xor  r9d, r9d
 .nab_id_ok:
     inc  dword [netBlocksApplied]

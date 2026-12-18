@@ -11,9 +11,9 @@ plus one copy of the NASM assembler.
 | `make_item_tiles.py` | Paints the item icons into the baked atlas. |
 | `make_sfx.ps1` | Synthesises the eight WAV effects when they are missing. |
 | `gen_imports.py` | Regenerates `src/imports.asm` (Win32/OpenGL/winsock function table). |
-| `check_tables.py` | 50 static table-size checks, run by every build. |
+| `check_tables.py` | 57 static table-size checks, run by every build. |
 | `unpack_blocks.py` | Extracts eleven block textures from *your own* Minecraft 1.7.10 client jar. |
 | `rgba2png.ps1` | Converts a grab RGBA dump to PNG. |
-| `shots.ps1` | Regenerates the screenshots in `docs/screenshots/` from a built exe. |
+| `shots.ps1` | Regenerates all 22 screenshots in `docs/screenshots/` from a built exe. |
 
 No Minecraft assets are stored here; see `assets/README.md`.

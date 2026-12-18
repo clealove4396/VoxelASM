@@ -45,6 +45,7 @@ global snowOn, snowT, snowFade, snow_tick, snow_draw
 extern pEyeX, pEyeY, pEyeZ
 extern fwdX, fwdZ            ; camera forward x/z, refreshed by main each frame
 extern dayTime
+extern weatherForce           ; M126: runtime-only override (0 natural, 1 clear, 2 rain, 3 snow)
 extern world_surface_top      ; M72/M74: shared landing surface under a flake
 
 extern p_glBegin, p_glEnd, p_glVertex3f, p_glColor4f
@@ -87,6 +88,19 @@ section .text
 ;   scaled by it.  Mid-window (snowTime 0.47) fade == 1 exactly.
 ; ---------------------------------------------------------------------------
 snow_tick:
+    ; ---- M126: forced-weather override.  weatherForce==0 keeps the original
+    ;      dayTime-window logic untouched.  clear(1)/rain(2) take the original
+    ;      dry tail; snow(3) forces snowOn/snowFade=1 and shares the original
+    ;      snowT advance/wrap tail.
+    mov  eax, [weatherForce]
+    test eax, eax
+    jz   .st_natural
+    cmp  eax, 3
+    jne  .st_dry
+    mov  dword [snowOn], 1
+    mov  dword [snowFade], 0x3F800000
+    jmp  .st_clock
+.st_natural:
     movss xmm1, [dayTime]
     comiss xmm1, [snowStart]
     jb   .st_dry
@@ -104,6 +118,7 @@ snow_tick:
     maxss xmm2, xmm3
     minss xmm2, [sOne]
     movss [snowFade], xmm2
+.st_clock:
     movss xmm1, [snowT]
     addss xmm1, xmm0
     comiss xmm1, [snowWrap]

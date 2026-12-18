@@ -5,6 +5,8 @@
 default rel
 bits 64
 
+%define B_WOOL 23                  ; M105: wool shares the id space with items
+
 %macro WINAPI 1
     sub  rsp, 32
     call qword [p_%1]
@@ -20,7 +22,9 @@ global sinf
 global cosf
 global floorf
 global pX, pY, pZ, pVX, pVY, pVZ, pYaw, pPitch, pOnGround
+global pFallStart, inWater, deltaT, gravityDt
 global hitX, hitY, hitZ, rayOk
+global rayScratch              ; M134: ray_hit scratch block, snapshotted by repair_probe
 global pEyeX, pEyeY, pEyeZ
 global pHealth, pDeaths, player_hurt
 extern hurtFlash
@@ -163,8 +167,12 @@ collides_at:
     ;      leaves are walk-through (blockDef column 0). Unknown ids (a corrupt
     ;      or newer save) fall back to "not solid" instead of reading past the
     ;      blockDef table (16 entries, M57).
-    cmp  eax, 16                    ; M57: blocks 0..15 (solid flag in blockDef)
-    jae  .notsolid
+    ; ---- M105: real blocks are 0..15 and wool 23; items 16..22 are rejected
+    cmp  eax, 15
+    jbe  .cs_id_ok
+    cmp  eax, B_WOOL
+    jne  .notsolid
+.cs_id_ok:
     lea  rdx, [blockDef]
     shl  eax, 2
     movzx eax, byte [rdx + rax]
@@ -295,8 +303,11 @@ player_tick:
     cvttss2si r8d, xmm0
     call world_get_block
     xor  ecx, ecx
-    cmp  eax, 16                    ; M57: blocks 0..15
-    jae  .w_done
+    cmp  eax, 15                    ; M105: real blocks 0..15 and wool 23
+    jbe  .w_id_ok
+    cmp  eax, B_WOOL
+    jne  .w_done
+.w_id_ok:
     lea  rdx, [blockDef]
     shl  eax, 2
     movzx ecx, byte [rdx + rax + 1]     ; "liquid" column
@@ -312,6 +323,32 @@ player_tick:
     mulss xmm0, [waterDrag]
     movss [pVZ], xmm0
 .dry:
+
+    ; ---- M104: stance speed rule, in one place.  Sneak (bit5) wins over
+    ;      sprint (bit6) when both are held.  Sprint only counts with forward
+    ;      input (wishF > 0) and only out of liquid; sneak applies the same
+    ;      0.3 factor on the already-normalised horizontal velocity.  With
+    ;      neither stance the velocity is left untouched.
+    test r12d, 32
+    jnz  .m104_sneak
+    test r12d, 64
+    jz   .m104_stance_done
+    cmp  dword [wishF], 0
+    jle  .m104_stance_done
+    cmp  dword [inWater], 0
+    jne  .m104_stance_done
+    movss xmm0, [sprintMul]
+    jmp  .m104_stance_apply
+.m104_sneak:
+    movss xmm0, [sneakMul]
+.m104_stance_apply:
+    movss xmm1, [pVX]
+    mulss xmm1, xmm0
+    movss [pVX], xmm1
+    movss xmm1, [pVZ]
+    mulss xmm1, xmm0
+    movss [pVZ], xmm1
+.m104_stance_done:
 
     ; ---- gravity (light in liquids)
     movss xmm0, [pVY]
@@ -334,6 +371,8 @@ player_tick:
     mov  dword [pOnGround], 0
     jmp  .nojump
 .jump_dry:
+    test r12d, 32                   ; M104: sneaking suppresses the dry jump
+    jnz  .nojump
     cmp  dword [pOnGround], 0
     je   .nojump
     movss xmm0, [jumpSpeed]
@@ -352,7 +391,29 @@ player_tick:
     movss [pZcur], xmm0
     call collides_at
     test eax, eax
+    jz   .x_probe_support
+    movss xmm0, [pX]
+    movss [pXcur], xmm0
+    jmp  .xok
+.x_probe_support:
+    ; ---- M108: while sneaking on the ground (bit5 + pOnGround), a horizontal
+    ;      move that would leave the player AABB with no solid block beneath it
+    ;      is refused.  Probe with the same AABB and the ground-probe y (pY-eps)
+    ;      so half-overhanging an edge is still supported, exactly as the
+    ;      normal ground check sees it.  r12d still holds the input mask here
+    ;      and collides_at preserves it (callee-saved).
+    test r12d, 32
     jz   .xok
+    cmp  dword [pOnGround], 0
+    je   .xok
+    movss xmm0, [pY]
+    subss xmm0, [eps]
+    movss [pYcur], xmm0
+    movss xmm0, [pZ]
+    movss [pZcur], xmm0
+    call collides_at
+    test eax, eax
+    jnz  .xok
     movss xmm0, [pX]
     movss [pXcur], xmm0
 .xok:
@@ -370,7 +431,23 @@ player_tick:
     movss [pYcur], xmm0
     call collides_at
     test eax, eax
+    jz   .z_probe_support
+    movss xmm0, [pZ]
+    movss [pZcur], xmm0
+    jmp  .zok
+.z_probe_support:
+    ; ---- M108: same support guard on Z, using the already-accepted pX
+    ;      (pXcur already holds it) and the candidate pZcur.
+    test r12d, 32
     jz   .zok
+    cmp  dword [pOnGround], 0
+    je   .zok
+    movss xmm0, [pY]
+    subss xmm0, [eps]
+    movss [pYcur], xmm0
+    call collides_at
+    test eax, eax
+    jnz  .zok
     movss xmm0, [pZ]
     movss [pZcur], xmm0
 .zok:
@@ -550,8 +627,11 @@ ray_hit:
     jz   .no_block
     ; ---- the ray stops on solid blocks only, so you can dig through water and
     ;      leaves instead of hitting the first water cell in front of you
-    cmp  eax, 16                    ; M57: blocks 0..15
-    jae  .no_block
+    cmp  eax, 15                    ; M105: real blocks 0..15 and wool 23
+    jbe  .ray_id_ok
+    cmp  eax, B_WOOL
+    jne  .no_block
+.ray_id_ok:
     lea  rdx, [blockDef]
     shl  eax, 2
     movzx eax, byte [rdx + rax]
@@ -659,6 +739,8 @@ startY      dd 45.0
 startZ      dd 24.5
 startPitch  dd -0.25
 walkSpeed   dd 4.3
+sneakMul    dd 0.3
+sprintMul   dd 1.3
 jumpSpeed   dd 8.2
 gravityDt   dd -0.4666667
 gravityPerSecPerSec dd -28.0
@@ -677,6 +759,7 @@ eps         dd 0.02
 eyeH        dd 1.62
 deltaT      dd 0.0166667
 stepSize    dd 0.05
+rayScratch:
 sy          dd 0.0
 cy          dd 0.0
 spitch      dd 0.0

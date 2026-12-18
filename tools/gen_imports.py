@@ -15,13 +15,14 @@ DLLS = {
     "kernel32": [
         "GetModuleHandleA", "GetCommandLineA", "ExitProcess", "CreateFileA",
         "WriteFile", "ReadFile", "CloseHandle", "GetTickCount64", "GetLastError",
+        "QueryPerformanceCounter", "QueryPerformanceFrequency",
         "GetFileType", "LoadLibraryA", "GetProcAddress", "Sleep", "SetFilePointer",
         "FlushFileBuffers", "MoveFileExA", "CopyFileA", "DeleteFileA",
     ],
     "user32": [
         "RegisterClassExA", "CreateWindowExA", "DefWindowProcA", "DestroyWindow",
         "ShowWindow", "GetDC", "ReleaseDC", "PeekMessageA", "TranslateMessage",
-        "DispatchMessageA", "PostQuitMessage", "GetClientRect", "GetAsyncKeyState", "GetCursorPos", "SetCursorPos", "ClientToScreen", "GetForegroundWindow",
+        "DispatchMessageA", "PostQuitMessage", "GetClientRect", "GetAsyncKeyState", "GetCursorPos", "SetCursorPos", "ClientToScreen", "GetForegroundWindow", "GetSystemMetrics",
     ],
     "gdi32": [
         "ChoosePixelFormat", "SetPixelFormat", "SwapBuffers", "DescribePixelFormat",

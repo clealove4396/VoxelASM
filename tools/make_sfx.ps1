@@ -1,4 +1,4 @@
-# make_sfx.ps1 - generate the eight little PCM sounds the game needs, so the
+# make_sfx.ps1 - generate the three little PCM sounds the game needs, so the
 #                repo stays free of binary audio assets. 16-bit mono, 22050 Hz.
 #   dig.wav   - short filtered noise burst, the sound of breaking a block
 #   place.wav - low thump with a quick decay

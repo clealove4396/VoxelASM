@@ -17,29 +17,28 @@ a single executable; there is no CRT and no C/C++ code anywhere.
 3. Register the window class, create a 1280×720 window, create the OpenGL 1.1 context
    (`ChoosePixelFormat` → `SetPixelFormat` → `wglCreateContext`), and — when the real
    1.7.10 textures are absent — fall back to the procedural atlas in `world.asm`.
-4. Enter the main loop.
+4. Enter the main loop. Interactive timing uses `QueryPerformanceCounter` with
+   `Sleep(0)`; scripted runs use a fixed 1/60 s step and are deterministic.
 
 ## Main loop
 
-`main.asm` runs one loop for all modes. Scripted runs (`selftest`, `selftest playtest`,
-`grab`) use a fixed step so they are deterministic; interactive play uses the real
-elapsed time.
+`main.asm` runs one loop for all modes.
 
 ```
 tick entities/world  →  run input/photo/selftest probes for the frame number
                      →  render one frame  →  present/read back  →  next frame
 ```
 
-The frame counter drives the playtest probes (for example `frame 100` digs, frames 112–117
-keep the first zombie on the player, `frame 118` records the bite, `frame 119` hits a
-mob), so a self-test run is reproducible. `grab` mode freezes time and camera, ignores
-any existing save, and writes one real frame; screenshots are not mock-ups.
+The frame counter drives the playtest probes (inventory, digging, physics, mobs,
+commands, chat, weather and saves), so a self-test run is reproducible. `grab` mode
+freezes time and camera, ignores any existing save, and writes one real frame;
+screenshots are not mock-ups.
 
 Each frame renders in this order (see `main.asm` around the render block):
 
 1. sky (`sky_draw`: gradient, sun/moon/stars, clouds)
 2. opaque chunk geometry with lighting (sun-light and shadowed faces)
-3. entities and dropped items
+3. entities, arrows and dropped items
 4. particles (`particles.asm`)
 5. transparent geometry (water, glass, leaves, …)
 6. rain / snow overlays
@@ -49,38 +48,41 @@ Each frame renders in this order (see `main.asm` around the render block):
 
 | File | Lines* | Responsibility |
 |---|---:|---|
-| `main.asm` | ~11,000 | window, input, GL dispatch, main loop, HUD and bitmap text, inventory/crafting UI, chat and commands, save/log glue, photo mode, selftest probes |
-| `world.asm` | ~2,350 | block table, 80×64×80 world array, 16×16 chunk meshing, raycast/place, terrain generation, save/load format, procedural atlas fallback |
-| `entity.asm` | ~2,350 | mob arrays and AI (pig/cow wander, zombie hunt, burn, knockback, flee), mob rendering, dropped items, damage/drops, entity save section |
-| `imports.asm` | ~1,100 | generated import table (Win32, OpenGL, winsock, winmm) |
-| `player.asm` | ~670 | player movement, collision, camera, health, inventory |
-| `net.asm` | ~660 | TCP server/client, block and world sync |
-| `sky.asm` | ~660 | day/night gradient, sun, moon, stars, cloud layer |
-| `particles.asm` | ~490 | shared 48-particle pool for block debris and mob puffs |
-| `rain.asm` | ~350 | rain streaks, splashes, thunder/lightning |
-| `snow.asm` | ~330 | snowflakes and settled snow specks |
+| `main.asm` | ~31,200 | window, input, GL dispatch, main loop, HUD and bitmap text, inventory/crafting UI, chat and commands, save/log glue, photo mode, selftest probes |
+| `world.asm` | ~2,375 | block table, 80×64×80 world array, 16×16 chunk meshing, raycast/place, terrain generation, save/load format, procedural atlas fallback |
+| `entity.asm` | ~4,012 | mob arrays and AI (pig/cow/sheep/chicken/zombie/creeper/skeleton/spider), arrows, dropped items, damage/drops, mob rendering, entity save section |
+| `imports.asm` | ~1,157 | generated import table (Win32, OpenGL, winsock, winmm) |
+| `player.asm` | ~755 | player movement (sprint/sneak), collision, camera, health, inventory |
+| `net.asm` | ~665 | TCP server/client, block and world sync |
+| `sky.asm` | ~658 | day/night gradient, sun, moon, stars, cloud layer |
+| `particles.asm` | ~501 | shared particle pool for block/mob/arrow debris |
+| `rain.asm` | ~371 | rain streaks, splashes, thunder/lightning |
+| `snow.asm` | ~345 | snowflakes and settled snow specks |
 
-\* approximate, generated/comment-heavy.
+\* approximate, comment-heavy; about 42,000 lines in total.
 
 ## World and rendering data
 
-- Blocks are ids 1–15 (`world.asm` block table: name, tile index, hardness/pick rules,
-  colours). A chunk is 16×16 columns of height 64; the world is 5×5 chunks = 80×64×80.
+- Real blocks are ids 1–15 plus wool (sparse id 23); items/tools use ids 16–22.
+  A chunk is 16×16 columns of height 64; the world is 5×5 chunks = 80×64×80.
 - Chunk meshing emits only visible faces, split into lighting categories so the renderer
   can shade sun-lit vs shadowed faces with one ambient/sun colour pair. A 128×128 RGBA
   atlas holds 8×8 tiles of 16×16 pixels (real 1.7.10 textures when unpacked, otherwise
   the procedural atlas).
-- Items, mobs and particles share the same flat-shaded cube path so they can be drawn in
-  immediate mode with the fixed-function pipeline.
+- Items, mobs, arrows and particles share the same flat-shaded cube path so they can be
+  drawn in immediate mode with the fixed-function pipeline.
+- Mobs: pigs, cows and sheep wander/flee; chickens roam and spawn naturally in daytime;
+  zombies hunt and burn in daylight; creepers approach, fuse and explode; skeletons fire
+  arrows; spiders lunge and bite. The table holds up to 16 mobs.
 
 ## Save format
 
 `world.asm` owns a compact binary format: a `MCASM…` magic (the historical project name
 is kept in the format for compatibility; the current magic is `MCASM8`), a fixed header
 (player pose, clock, selected slot, armour HP), an RLE block section, then dropped items
-and mob types. Saving writes a temporary file and renames it over the target (atomic on
-Windows), keeping the previous file as `.bak`; the loader also accepts MCASM3–7 layouts
-and remaps dropped-item ids when needed.
+and mob types, including wool and the newer mob/item fields. Saving writes a temporary
+file and renames it over the target (atomic on Windows), keeping the previous file as
+`.bak`; the loader also accepts MCASM3–7 layouts and remaps ids when needed.
 
 ## Multiplayer
 
@@ -93,9 +95,16 @@ retry every 120 frames.
 ## UI, text and commands
 
 All text uses a bitmap font table generated into the binary; the HUD is drawn as flat
-quads in screen space with a fixed virtual coordinate system, so it scales with the
-window. Chat is a 4-line ring buffer; `/give`, `/tp`, `/time` and `/craft` parse their
-whole argument strictly (digits, whole line, range) and never change state on bad input.
+quads in screen space with a fixed virtual coordinate system. Chat is a 4-line ring
+buffer plus an input line with an 8-entry history ring and draft restore. Commands:
+`/help`, `/give`, `/tp` (absolute or relative `~`), `/time` (numeric or named aliases),
+`/craft`, `/summon`, `/weather`, `/fill` (optional replace filter), `/heal`, `/clear`.
+Arguments are validated strictly and bad input never changes state.
+
+Controls: WASD, Ctrl sprint, Shift sneak (with edge guard), Space jump, mouse look,
+left dig, right place/use, middle-click pick block, wheel cycle non-empty slots,
+1–6 select hotbar slots, Q drop one, Shift+Q drop the stack, E inventory, T chat
+(Up/Down history), ESC pause, M mute, F3 debug overlay.
 
 ## Build pipeline
 
@@ -104,17 +113,18 @@ whole argument strictly (digits, whole line, range) and never change state on ba
 1. `tools/check_encoding.ps1` — every text file must be UTF-8 without BOM
 2. `tools/make_atlas.ps1` — bake `assets/atlas.bin` from `assets/blocks/*.png` when present
 3. `tools/make_item_tiles.py` — paint item icons into the atlas
-4. `tools/make_sfx.ps1` — synthesise the eight WAV files when missing
+4. `tools/make_sfx.ps1` — synthesise the missing WAV files
 5. `tools/gen_imports.py` — regenerate `src/imports.asm`
-6. `tools/check_tables.py` — 50 static table-size checks
+6. `tools/check_tables.py` — 57 static table-size checks
 7. NASM assembles every `src/*.asm` (except `test_*`)
 8. `ld -lkernel32` links `build\voxelasm.exe`
 
 ## Deterministic testing
 
 The self-test harness lives in `main.asm`: `selftest` renders/reads back pixels;
-`selftest playtest` additionally runs scripted gameplay probes (dig, place, inventory,
-craft, armour, AI, save round-trip, commands, weather, day/night) and writes a multi-line
-report to `logs\m0.log`: `status=OK` is the AND of every gated probe flag, and the
-process exit code is 0 only then. `grab` photo mode uses the same deterministic frame
-loop to capture single frames for screenshot verification.
+`selftest playtest` additionally runs scripted gameplay probes (dig/place, inventory,
+crafting, armour, all mob types, projectiles, weather, day/night, commands, chat
+history, relative teleport, save round-trip) and writes a multi-line report to
+`logs\m0.log`: `status=OK` is the AND of every gated probe flag, and the process exit
+code is 0 only then. `grab` photo mode uses the same deterministic frame loop to capture
+single frames for screenshot verification; `tools/shots.ps1` regenerates all 22.

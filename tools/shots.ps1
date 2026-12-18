@@ -35,7 +35,11 @@ $shots = @(
     @('15-craft-command-reply',      @('grab','stock','nomobs','chat','cmd')),
     @('16-debug-overlay',            @('grab','stock','nomobs','debug')),
     @('17-recipe-list-chat',         @('grab','stock','nomobs','chat','list')),
-    @('18-procedural-atlas',         @('grab','nomobs','nohud','hills'))
+    @('18-procedural-atlas',         @('grab','nomobs','nohud','hills')),
+    @('19-creeper',                  @('grab','stock','creeper')),
+    @('20-skeleton',                 @('grab','stock','skeleton')),
+    @('21-spider',                   @('grab','stock','spider')),
+    @('22-chicken',                  @('grab','stock','chicken'))
 )
 
 foreach ($shot in $shots) {

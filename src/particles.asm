@@ -52,6 +52,9 @@ extern p_glBegin, p_glEnd, p_glVertex3f, p_glColor3f, p_glEnable, p_glDisable
 %define P_B     40
 %define PSTRIDE 44
 
+; M107: wool_probe snapshots/restores the mutable pool state directly.
+global pArr, partNext, pSpd
+
 section .text
 
 ; ---------------------------------------------------------------------------
@@ -84,8 +87,8 @@ particles_burst:
 
 ; ---------------------------------------------------------------------------
 ; particles_burst_at - M92: same 10-cube burst at an arbitrary world position.
-;   XMM0=x, XMM1=y, XMM2=z, ECX=colour id (0..18: blocks 0..15, 16 pig,
-;   17 zombie, 18 cow).  The hash comes from the float bits of the position and
+;   XMM0=x, XMM1=y, XMM2=z, ECX=colour id (0..23: blocks 0..15 + wool 23,
+;   16 pig, 17 zombie, 18 cow, 19 sheep).  The hash comes from the position bits and
 ;   the colour, so a mob hit at the same place always looks the same.
 ; ---------------------------------------------------------------------------
 global particles_burst_at
@@ -116,7 +119,7 @@ p_spawn:
     push r15
     sub  rsp, 40
     mov  r14d, ecx                  ; colour id
-    cmp  r14d, 18                   ; 0..15 blocks, 16..18 mob puffs
+    cmp  r14d, 23                   ; blocks 0..15 + wool 23, mob puffs 16..19
     jbe  .pb_id_ok
     xor  r14d, r14d                 ; unknown id: grey
 .pb_id_ok:
@@ -372,7 +375,7 @@ particles_draw:
 ;   colour pcR/G/B (same face windings as the mob draw_box; culling is turned
 ;   OFF by particles_draw around the whole batch, and back on after glEnd, so
 ;   the top/bottom faces show from above too - see the M90 pitfall in
-;   the pool contract).  Called from particles_draw with a proper 32-byte home area.
+;   NOTES-M90).  Called from particles_draw with a proper 32-byte home area.
 ; ---------------------------------------------------------------------------
 %macro CVERT 3
     movss xmm0, [pcX]
@@ -503,6 +506,11 @@ partCols:
     dd 0.93, 0.60, 0.58             ; 16 pig (M92 mob hit/death puff)
     dd 0.35, 0.58, 0.42             ; 17 zombie
     dd 0.45, 0.32, 0.22             ; 18 cow
+    dd 0.91, 0.88, 0.79             ; 19 sheep (M105)
+    dd 0.55, 0.55, 0.55             ; 20 item placeholder
+    dd 0.55, 0.55, 0.55             ; 21 item placeholder
+    dd 0.55, 0.55, 0.55             ; 22 item placeholder
+    dd 0.88, 0.86, 0.78             ; 23 wool block debris (M105)
 ; pool: x, y, z, vx, vy, vz, life, size, r, g, b
 pArr:
     times MAXPART*PSTRIDE db 0

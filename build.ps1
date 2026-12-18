@@ -1,6 +1,6 @@
 # VoxelASM build script  (NASM + MinGW-w64 ld, no CRT)
 #  1. encoding guard, texture atlas/item icons, sound effects, import table,
-#     50 static table-size checks
+#     57 static table-size checks
 #  2. assemble every src\*.asm
 #  3. link with kernel32 only - all other APIs are resolved at runtime
 $ErrorActionPreference = 'Stop'

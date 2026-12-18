@@ -1,9 +1,12 @@
 """make_item_tiles.py - draw the item icons into the baked atlas.
 
 Sticks and tools are not blocks, so there is no 1.7.10 PNG for them. The atlas
-has 64 tiles in an 8x8 grid and only 12 are used by blocks, so tiles 12..23
-are painted procedurally: stick, picks, workbench, apple, stone bricks, leather, porkchop, sandstone, the leather tunic, mossy cobblestone and chiseled sandstone. Run after make_atlas.ps1; a missing atlas is not an error (the game
-falls back to its procedural atlas).
+has 64 tiles in an 8x8 grid and only 12 are used by blocks, so tiles 12..24
+are painted procedurally: stick, picks, workbench, apple, stone bricks, leather,
+porkchop, sandstone, the leather tunic, mossy cobblestone, chiseled sandstone
+and (M105) tile 24: opaque cream/grey wool for block 23. Run after
+make_atlas.ps1; a missing atlas is not an error (the game falls back to its
+procedural atlas, which uses tileBase's wool colour for tile 24).
 
 usage:  python tools/make_item_tiles.py [atlas.bin]
 """
@@ -290,8 +293,29 @@ def main(argv):
     put(data, 23, 7, 8, SAND_L)
     put(data, 23, 8, 8, SAND_L)
 
+    # 24: wool (M105 block 23): opaque cream base, pale grey horizontal fibres
+    # and a soft lighter/darker fluffy border. Every pixel has alpha 255.
+    clear(data, 24)
+    WOOL = (226, 220, 205, 255)
+    WOOL_L = (240, 235, 222, 255)
+    WOOL_D = (196, 190, 176, 255)
+    for y in range(TILE):
+        for x in range(TILE):
+            c = WOOL
+            if y % 4 == 3:
+                c = WOOL_D
+            elif y % 4 == 0 and (x + y // 4) % 3 != 0:
+                c = WOOL_L
+            if (x * 5 + y * 3) % 17 == 0:
+                c = WOOL_D
+            if (x + y * 2) % 19 == 0:
+                c = WOOL_L
+            if x in (0, TILE - 1) or y in (0, TILE - 1):
+                c = WOOL_D if (x + y) % 3 == 0 else WOOL_L
+            put(data, 24, x, y, c)
+
     atlas.write_bytes(bytes(data))
-    print(f"item tiles written into {atlas} (tiles 12..23: items, bricks, leather, porkchop, sandstone, tunic, mossy, chiseled)")
+    print(f"item tiles written into {atlas} (tiles 12..24: items, bricks, leather, porkchop, sandstone, tunic, mossy, chiseled, wool)")
     return 0
 
 

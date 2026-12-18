@@ -1,6 +1,6 @@
 ; ============================================================================
-;  world.asm - 5x5 chunk world (80 x 64 x 80), face-culled meshing, textures
-;  One display list per opaque chunk plus one for the transparent pass.
+;  world.asm - 3x3 chunk world (48 x 64 x 48), face-culled meshing, textures
+;  Display lists 1..9 (list id = cz*3 + cx + 1).
 ;  index = (y * WZ + z) * WX + x
 ; ============================================================================
 default rel
@@ -23,6 +23,7 @@ bits 64
 %define B_GLASS  8
 %define B_COBBLE 9
 %define B_PLANKS 10
+%define B_WOOL  23                 ; M105: real block, shares the id space with items
 
 %define GL_COMPILE    0x1300
 %define GL_QUADS      0x0007
@@ -44,6 +45,7 @@ global world_get_block
 global world_surface_top
 global world_set_block
 global world_rebuild
+global worldRebuildCount
 global world_chunks
 global world_nch
 global world_rebuild_chunk
@@ -486,10 +488,10 @@ world_heights:
     ret
 
 ; ---------------------------------------------------------------------------
-; world_census - count blocks per id into census[0..15] (M62 review: the
-;   declaration must match the 16-entry clear/count/copy loops; it used to be
-;   14 entries, so ids 14/15 counted into the next globals written/saveSelBlock.
-;   tools/check_tables.py cross-checks the declaration against the loops.
+; world_census - count blocks per id into census[0..23] (M105: wool is 23, so
+;   the table is indexed by the full shared id space; ids 16..22 are items and
+;   never occur in blocks[]). M62 review: the declaration must match the clear
+;   and count loops; tools/check_tables.py cross-checks them.
 ; ---------------------------------------------------------------------------
 world_census:
     push rbx
@@ -497,7 +499,7 @@ world_census:
     push rdx
     push rsi
     lea  rdx, [census]
-    mov  ecx, 16                    ; M57: blocks 0..15 (…mossy cobble, chiseled sandstone)
+    mov  ecx, 24                    ; M105: shared ids 0..23 (blocks 0..15 and wool 23)
     xor  eax, eax
 .clr:
     mov  [rdx], eax
@@ -509,7 +511,7 @@ world_census:
     mov  ecx, WX*SY*WZ
 .loop:
     movzx eax, byte [rsi]
-    cmp  eax, 15
+    cmp  eax, 23                    ; M105: 0..23 (wool 23 counts in census[23])
     ja   .skip
     lea  rdx, [census]
     inc  dword [rdx + rax*4]
@@ -606,8 +608,13 @@ world_set_block:
     ; ---- M36 review: a block id from a save file or from a peer is data, not
     ;      a promise. Values above the block table used to be stored and then
     ;      indexed into tileIndex/blockDef out of bounds by the renderer.
-    cmp  r9d, 15                    ; M57: blocks 0..15
-    ja   .out
+    ; ---- M105: real world blocks are ids 0..15 and wool 23; item ids 16..22
+    ;      and 24+ stay rejected (sparse predicate in one place).
+    cmp  r9d, 15
+    jbe  .sb_id_ok
+    cmp  r9d, B_WOOL
+    jne  .out
+.sb_id_ok:
     cmp  ecx, 0
     jl   .out
     cmp  ecx, WX
@@ -650,11 +657,10 @@ world_make_atlas:
     shr  edx, 4
     add  eax, edx
     shl  eax, 2
-    ; ---- tileBase has 24 entries (tiles 0..23: blocks, stick, picks, table,
-    ;      apple, stone bricks, leather, porkchop, sandstone, tunic, mossy
-    ;      cobble, chiseled sandstone); anything past the table falls back to
-    ;      entry 0 rather than reading on.
-    cmp  eax, 96
+    ; ---- tileBase has 25 entries (tiles 0..24: blocks/items plus tile 24
+    ;      wool, M105); anything past the table falls back to entry 0 rather
+    ;      than reading on.
+    cmp  eax, 100
     jl   .tb_ok
     xor  eax, eax
 .tb_ok:
@@ -874,8 +880,12 @@ emit_quad:
     WINAPI glColor4f
 
     mov  eax, [rsp+32]
-    cmp  eax, 15                    ; M57: never index tileIndex out of bounds
+    ; ---- M105: real blocks 0..15 and wool 23 index tileIndex; item ids
+    ;      16..22 and anything above 23 fall back to tile 0.
+    cmp  eax, 15
     jbe  .eq_tile_ok
+    cmp  eax, B_WOOL
+    je   .eq_tile_ok
     xor  eax, eax
 .eq_tile_ok:
     shl  eax, 4
@@ -1869,7 +1879,7 @@ world_load:
     ; ---- the stored player position has to be inside the world. Walking past
     ;      the edge used to be saved as-is, and every later session then started
     ;      outside the map: the camera sat in the void and nothing ever blocked
-    ;      it, which reads exactly like a broken collision system (an old save/load edge case).
+    ;      it, which reads exactly like a broken collision system (NOTES-M9).
     ;      A bad position is simply ignored, so the spawn the caller already
     ;      computed stays in place.
     movss xmm0, [rsi+16]
@@ -1920,6 +1930,11 @@ world_load:
     jg   .ld_sel_ok
     add  eax, 4
 .ld_sel_ok:
+    ; ---- M105: the selected id shares the 0..23 id space; reject garbage
+    cmp  eax, B_WOOL
+    jbe  .ld_sel_store
+    xor  eax, eax
+.ld_sel_store:
     mov  [saveSelBlock], eax
 
     ; ---- the bag: clamp what came out of the file. A corrupt block id would
@@ -1939,7 +1954,7 @@ world_load:
     ja   .ld_bag_new
     add  eax, 4
 .ld_bag_new:
-    cmp  eax, 22                    ; M56: blocks 0..13 plus items 16..22
+    cmp  eax, 23                    ; M105: blocks 0..15, items 16..22, wool 23
     jbe  .ld_bag_id_ok
     xor  eax, eax
 .ld_bag_id_ok:
@@ -2058,11 +2073,14 @@ world_load:
     movzx eax, byte [rsi]
     movzx ebx, byte [rsi+1]
     add  rsi, 2
-    ; ---- M36 review: clamp the RLE value to the block table (a corrupt or
+    ; ---- M36 review: clamp the RLE value to the real block set (a corrupt or
     ;      hostile save could carry 11..255 and the mesh pass would index
-    ;      tileIndex with it)
-    cmp  ebx, 15                    ; M57: blocks 0..15
+    ;      tileIndex with it). M105: real blocks are 0..15 and 23 (wool);
+    ;      item ids 16..22 are not blocks and are rejected here.
+    cmp  ebx, 15
     jbe  .dl_val_ok
+    cmp  ebx, B_WOOL
+    je   .dl_val_ok
     xor  ebx, ebx
 .dl_val_ok:
     cmp  eax, r12d
@@ -2232,6 +2250,7 @@ world_rebuild_chunk:
     ret
 
 world_rebuild:
+    inc  dword [worldRebuildCount]     ; M131: runtime-only call counter for /fill probe
     sub  rsp, 40
     call world_heights
     call world_compile
@@ -2314,6 +2333,7 @@ tileBase:
     db 150, 100, 55, 0              ; 21 leather tunic (M56)
     db 110, 122, 100, 0             ; 22 mossy cobblestone (M57)
     db 210, 190, 140, 0             ; 23 chiseled sandstone (M57)
+    db 226, 220, 205, 0             ; 24 wool (M105 block 23, tile 24)
 
 tileIndex:
     times 16 db 3                   ; air (unused)
@@ -2341,6 +2361,7 @@ tileIndex:
     times 16 db 18                  ; M51 leather (item 20, tile 18)
     times 16 db 19                  ; M51 porkchop (item 21, tile 19)
     times 16 db 21                  ; M56 leather tunic (item 22, tile 21)
+    times 16 db 24                  ; M105 wool (block 23, tile 24)
 
 ; block properties, one 4-byte row per block type:
 ;   solid       - blocks movement (collision + entity + raycast stop)
@@ -2373,6 +2394,7 @@ blockDef:
     db 0, 0, 0, 0       ; 20 leather (item, M51)
     db 0, 0, 0, 0       ; 21 porkchop (item, M51)
     db 0, 0, 0, 0       ; 22 leather tunic (item, M56)
+    db 1, 0, 0, 255     ; 23 wool (M105, solid, opaque, not replaceable)
 
 quarterUV dd 0.125              ; 1/8: 8x8 tiles (M44)
 oneF      dd 1.0
@@ -2391,6 +2413,7 @@ uvV1 dd 0.5
 
 world_chunks dd NCH*NCH
 world_nch    dd NCH
+worldRebuildCount dd 0                  ; M131: runtime-only world_rebuild call counter
 ; ---- M35: the world size, exported so the chat `/tp` clamp does not have to
 ;      repeat the literals (they drifted apart once already when the map grew)
 wxDim        dd WX
@@ -2411,7 +2434,7 @@ align 4
 faceCount times 6 dd 0
 texLoaded dd 0
 bytesRead dd 0
-census times 16 dd 0             ; ids 0..15; MUST match CENSUS_N in check_tables
+census times 24 dd 0             ; ids 0..23; MUST match CENSUS_N in check_tables (M105)
 written   dd 0
 saveSelBlock dd 1
 saveMagic db 'MCASM8', 0, 0

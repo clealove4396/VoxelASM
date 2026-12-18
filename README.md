@@ -4,9 +4,9 @@
 
 **A Minecraft 1.7.10-style voxel sandbox, rewritten from scratch in pure x86-64 assembly.**
 
-Windows x64 · no CRT · no game engine · one ~177 KB executable.
+Windows x64 · no CRT · no game engine · one ~357 KB executable.
 
-**v0.1.1** — docs & public clean-up (2026-12-18) · [Changelog](CHANGELOG.md)
+**v0.1.1** — feature update (2026-12-18) · [Changelog](CHANGELOG.md)
 
 ![Daytime over the treetops](docs/screenshots/01-sun-clouds-treetops.png)
 
@@ -23,18 +23,18 @@ Rust rewrites are great, by the way. This one is just for fun.
 
 ## What's inside
 
-- About **20,000 lines of x86-64 assembly** (including a generated, ~1,100-line Win32 /
+- About **42,000 lines of x86-64 assembly** (including a generated ~1,150-line Win32 /
   OpenGL / winsock import table).
 - No C/C++ runtime and no third-party libraries: Win32, OpenGL 1.1 and winsock are all
   resolved at startup with `LoadLibraryA` + `GetProcAddress`; the executable links
   against `kernel32` only.
 - World **80 × 64 × 80**, meshed in 16×16 chunks; 1280×720 window (1264×681 client area,
   the size of the screenshots).
-- `build\voxelasm.exe` is about **177 KB**; assets, logs and saves use relative paths, so
-  the repo builds and runs from any directory.
+- `build\voxelasm.exe` is about **357 KB** (365,925 bytes); assets, logs and saves use
+  relative paths, so the repo builds and runs from any directory.
 - Everything on screen — terrain meshes, sky, clouds, rain and snow, particles, mobs,
-  HUD and the bitmap font — is generated or drawn by assembly code. Sound effects are
-  synthesised at build time by `tools/make_sfx.ps1`.
+  arrows, HUD and the bitmap font — is generated or drawn by assembly code. Sound
+  effects are synthesised at build time by `tools/make_sfx.ps1`.
 
 ## Features
 
@@ -46,24 +46,32 @@ Rust rewrites are great, by the way. This one is just for fun.
   that drift with time and turn grey and thicker in rain or snow.
 - Weather: rain streaks, ground splashes, thunderstorms and lightning; snowflakes and
   settled snow specks; overcast dimming with edge fade-in/out.
-- Particles: 10 debris cubes per broken block, mob hit/death puffs, with gravity,
-  shrinking and per-block colours.
+- Particles: 10 debris cubes per broken block, mob hit/death puffs, arrow hits, with
+  gravity, shrinking and per-block colours.
 - HUD: hotbar, hearts, inventory and crafting panel, armour icons, chat scrollback,
   floating toasts, F3 debug overlay.
 
 ### World and gameplay
 
-- Procedural terrain: hills, ponds, beaches, oak trees; 15 block types (grass, dirt,
+- Procedural terrain: hills, ponds, beaches, oak trees; **16 block types** (grass, dirt,
   stone, sand, log, leaves, water, glass, planks, cobblestone, workbench, stone bricks,
-  sandstone, mossy cobblestone, chiselled sandstone).
+  sandstone, mossy cobblestone, chiselled sandstone, wool).
 - Digging and placing with tool hardness and durability, mineable checks, item drops and
-  pickup.
-- 6-stack hotbar plus a 4×4 inventory panel; 12 crafting recipes in a 3×4 button grid
-  (only the stone pick needs a workbench nearby).
+  pickup. Newly dropped items cannot be picked up for about 40 ticks.
+- 6-slot hotbar plus a 4×4 inventory panel; 12 crafting recipes in a 3×4 button grid
+  (only the stone pick needs a nearby workbench); leather tunic repair with leather.
 - Food and health: apples and porkchops heal, natural regeneration, fall damage, death
   and respawn; armour adds extra hit points.
-- Mobs: pigs, cows and zombies. Wandering, hunting, biting, burning in daylight,
-  knockback, death drops, fleeing when hit; night spawning.
+- **Eight mob types**: pigs, cows, sheep, zombies, creepers, skeletons, spiders and
+  chickens. Pigs/cows/sheep wander, flee when hit and drop food or wool; zombies hunt
+  and burn in daylight; creepers hiss, fuse for 1.5 s and explode; skeletons shoot
+  arrows; spiders lunge and bite; passive chickens roam and also spawn naturally during
+  the day. Night spawning is capped at 16 mobs.
+- **Movement and inventory quality-of-life**: Ctrl+W sprint (1.3×), Shift sneak (0.3×,
+  no dry jump, edge guard), number keys 1–6 select hotbar slots, mouse wheel cycles
+  non-empty slots, middle-click picks the aimed block into a matching hotbar slot,
+  Q drops one selected item and Shift+Q drops the whole selected stack (partial on a full
+  drop pool).
 - Saving: binary save with atomic write (temp file → rename), `.bak` backup, and a
   loader that also accepts the older MCASM3–7 layouts. Single-player, playtest and server
   saves are kept separate.
@@ -77,30 +85,54 @@ Rust rewrites are great, by the way. This one is just for fun.
   .\build\voxelasm.exe server      # in one window
   .\build\voxelasm.exe connect     # in a second window (same machine)
   ```
+
 - Blocks edited on either side, player positions and chat are synchronised. Each side
-  simulates its own mobs, so the herds are not in sync; there is no authentication and
-  the server binds all interfaces, so only use it on a network you trust.
+  simulates its own mobs, so the herds are not synchronised. There is no authentication;
+  the server listens on all interfaces, so use it only on a trusted network.
 
 ### Chat and commands
 
-- `T` opens chat, which doubles as a debug console: `/help`, `/give`, `/tp`, `/time`,
-  `/craft`.
-- Numeric arguments are validated over the whole line (digits, optional spaces, then
-  end-of-line) and never change state on bad input. `/help` itself is prefix-matched, and
-  a missing space before a numeric argument is accepted (`/time50`, `/give9 7`).
+- `T` opens chat, which doubles as the debug console: `/help`, `/give`, `/tp`, `/time`,
+  `/craft`, `/summon`, `/weather`, `/fill`, `/heal`, `/clear`.
+- Numeric arguments are validated over the whole line (digits, optional spaces, then end
+  of line); bad input changes no state. Prefix forms without a space such as `/time50`
+  or `/give9 7` are accepted where documented.
+- `Up`/`Down` recalls the last 8 submitted inputs, preserving and restoring the draft
+  being typed.
 
-### Reproducible verification
+| Command | Action |
+|---|---|
+| `/help` | print the two-line command overview |
+| `/give <item 1..23> <count>` | add real blocks, items or tools to the inventory (count 1–384; all-or-nothing on a full bag) |
+| `/tp <x> <y> <z>` | teleport to cell centres; each axis accepts a non-negative absolute integer or a relative `~`, `~N`, `~-N`, mixed freely; results clamp to the world |
+| `/time <0..100 or name>` | day/night progress: `0` = midnight, `50` = noon, `100` = midnight; names `day`/`noon` → 0.25, `dusk` → 0.50, `night`/`midnight` → 0.75, `dawn` → 0.00 |
+| `/craft <n or name>` | craft recipe 0–11 or by output name; no argument prints the recipe list |
+| `/summon <mob>` | spawn `pig`/`zombie`/`cow`/`sheep`/`creeper`/`skeleton`/`spider`/`chicken` near the player |
+| `/weather <clear/rain/snow>` | force clear, rainy or snowy weather |
+| `/fill <x1> <y1> <z1> <x2> <y2> <z2> <id> [replaceId]` | fill up to 512 blocks; optional `replaceId` (0 = only air) limits which existing blocks change |
+| `/heal` | restore health to 20 and reset regeneration delay; takes no arguments |
+| `/clear` | clear the hotbar and inventory; takes no arguments |
 
-- `selftest playtest`: a deterministic 120-frame run that also executes scripted gameplay
-  probes and prints a report to `logs\m0.log`. `status=OK` requires **every** gated probe
-  flag (mesh counts, digging and placing, pickup, regeneration, night spawning, daylight
-  burning, rain, snow, armour, mob drops, save backup, save round-trip, …) to pass; the
-  process exit code is 0 only when it does.
-- `grab` photo mode: freezes time and camera, ignores any existing save, and writes one
-  real frame as RGBA for pixel-level screenshot verification (every screenshot in this
-  README comes from it). `tools/shots.ps1` regenerates them all.
-- Every build runs 50 static table-size checks (`tools/check_tables.py`) and a text
-  encoding guard.
+### Movement and controls
+
+| Input | Action |
+|---|---|
+| `W A S D` | move |
+| `Ctrl` + `W` | sprint (1.3×) |
+| `Shift` | sneak (0.3×, no dry jump, edge guard) |
+| `Space` | jump |
+| Mouse | look |
+| Left button | dig / attack |
+| Right button | place / use |
+| Middle button | pick aimed block into hotbar |
+| Wheel | cycle non-empty hotbar slots |
+| `1`–`6` | select hotbar slot directly |
+| `Q` / `Shift+Q` | drop one item / drop the selected stack |
+| `E` | inventory and crafting panel |
+| `T` | chat; `Up`/`Down` browse recent input |
+| `ESC` | pause menu (continue / quit — quitting saves) |
+| `M` | mute |
+| `F3` | debug overlay |
 
 ## Screenshots
 
@@ -113,21 +145,24 @@ repository; see [NOTICE](NOTICE.md) and the legal notes below.
 | ![Night sky with stars and moon](docs/screenshots/02-night-stars-moon.png) | ![Rain](docs/screenshots/03-rain.png) |
 | ![Snow](docs/screenshots/04-snow.png) | ![Clouds in the rain](docs/screenshots/05-clouds-in-rain.png) |
 | ![Clouds in the snow](docs/screenshots/06-clouds-in-snow.png) | ![Pond and glass tower](docs/screenshots/07-pond.png) |
-| ![Block break particles](docs/screenshots/08-block-break-particles.png) | ![Hitting a cow](docs/screenshots/09-hit-cow.png) |
-| ![Cow fleeing](docs/screenshots/10-cow-flees.png) | ![Inventory and crafting panel](docs/screenshots/11-inventory-crafting-panel.png) |
+| ![Block break particles](docs/screenshots/08-block-break-particles.png) | ![Hit a cow](docs/screenshots/09-hit-cow.png) |
+| ![Cow fleeing after a hit](docs/screenshots/10-cow-flees.png) | ![Inventory and crafting panel](docs/screenshots/11-inventory-crafting-panel.png) |
 | ![Armour and chat](docs/screenshots/12-armor-chat.png) | ![Eating an apple](docs/screenshots/13-eat-apple.png) |
 | ![Crafted leather tunic](docs/screenshots/14-crafted-tunic.png) | ![Craft command reply](docs/screenshots/15-craft-command-reply.png) |
 | ![F3 debug overlay](docs/screenshots/16-debug-overlay.png) | ![Recipe list in chat](docs/screenshots/17-recipe-list-chat.png) |
+| ![Creeper](docs/screenshots/19-creeper.png) | ![Skeleton](docs/screenshots/20-skeleton.png) |
+| ![Spider](docs/screenshots/21-spider.png) | ![Chicken](docs/screenshots/22-chicken.png) |
 
-All 18 screenshots (including the procedural-atlas fallback) are in
+All 22 screenshots (including the procedural-atlas fallback) are in
 [`docs/screenshots/`](docs/screenshots/).
 
 ## How to play
 
 You start empty-handed on a generated island. Punch a tree to collect logs, craft them
 into planks (`/craft 0` or the crafting panel), craft sticks, place a workbench, then
-craft a stone pick and start mining. Night brings zombies; build a shelter before dark.
-The crafting panel lives behind `E`; every recipe's output is shown on its button.
+craft a stone pick and start mining. Night brings zombies and other hostile mobs; build a
+shelter before dark. Sheep drop wool when hit. The crafting panel lives behind `E`;
+every recipe's output is shown on its button.
 
 ## Build
 
@@ -146,10 +181,10 @@ $env:VOXELASM_MINGW = 'C:\mingw64'
 .\build.ps1
 ```
 
-Output: `build\voxelasm.exe`.
+Output: `build\voxelasm.exe` (365,925 bytes).
 
 `build.ps1` performs, in order: text-encoding check → bake the texture atlas → generate
-item icons → synthesise missing sound effects → generate the import table → 50 table-size
+item icons → synthesise missing sound effects → generate the import table → 57 table-size
 checks → assemble `src/*.asm` with NASM → link with `ld -lkernel32`.
 
 **It builds and runs without any Minecraft assets**: when the 1.7.10 textures are missing
@@ -164,36 +199,6 @@ python tools\unpack_blocks.py      # extracts 11 block textures from assets\clie
 > Run the executable from the repository root: it uses relative paths for `assets\` and
 > writes to `logs\`.
 
-## Running and controls
-
-```powershell
-.\build\voxelasm.exe
-```
-
-| Input | Action |
-|---|---|
-| `W A S D` | move |
-| `Space` | jump |
-| Mouse | look |
-| Left button | dig |
-| Right button | place block |
-| `1`–`6` | select hotbar slot |
-| `E` | inventory and crafting panel |
-| `T` | chat and commands |
-| `ESC` | pause menu (continue / quit — quitting saves) |
-| `M` | mute |
-| `F3` | debug overlay |
-
-## Chat commands
-
-| Command | Action |
-|---|---|
-| `/help` | print usage |
-| `/give <block 1..15> <count>` | add blocks to the inventory (1–15; count 1–384) |
-| `/tp <x> <y> <z>` | teleport to a cell centre; three non-negative integers, out-of-range values are clamped to the world, negative values are rejected |
-| `/time <0..100>` | set the day/night progress: 0 = midnight, 50 = noon, 100 = midnight again |
-| `/craft <n or name>` | craft by index 0–11 or by output name; no argument prints the recipe list |
-
 ## Self-test and photo mode
 
 ```powershell
@@ -202,13 +207,16 @@ python tools\unpack_blocks.py      # extracts 11 block textures from assets\clie
 .\build\voxelasm.exe grab                    # render 120 frames, write one real frame to logs\grab.rgba
 .\build\voxelasm.exe grab stock sun          # noon sun + clouds
 .\build\voxelasm.exe grab stock nomobs nohud sun   # same, without mobs or HUD (README hero shot)
-.\build\voxelasm.exe grab stock flee         # a cow runs away after being hit
+.\build\voxelasm.exe grab stock creeper      # creeper close-up
+.\build\voxelasm.exe grab stock skeleton     # skeleton close-up
+.\build\voxelasm.exe grab stock spider       # spider close-up
+.\build\voxelasm.exe grab stock chicken      # chicken close-up
 ```
 
 `selftest`/`selftest playtest` are GUI-subsystem binaries, so they print nothing to the
 console: read `logs\m0.log` (`status=OK|FAIL`, one field per check) and the exit code
-(0 = all gated checks passed). `grab` writes `logs\grab.rgba`; `stock` loads a demo
-inventory for photos, `nomobs` hides the herd and `nohud` hides the HUD.
+(0 = all gated checks passed). The playtest covers meshes, digging/placing, inventory,
+crafting, mobs and projectiles, weather, day/night, commands, chat history and saves.
 
 Regenerate all README screenshots:
 
@@ -235,7 +243,7 @@ src/
   sky.asm         sky gradient, sun/moon/stars, clouds
   rain.asm        rain, thunderstorms, lightning
   snow.asm        snow
-  particles.asm   block/mob debris particle pool
+  particles.asm   block/mob/arrow debris particle pool
   net.asm         TCP multiplayer
   imports.asm     generated Win32/OpenGL/winsock import table
 tools/            build, atlas, sound, import-table, table-check and screenshot scripts

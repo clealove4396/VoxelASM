@@ -13,6 +13,8 @@ global p_ReadFile
 global p_CloseHandle
 global p_GetTickCount64
 global p_GetLastError
+global p_QueryPerformanceCounter
+global p_QueryPerformanceFrequency
 global p_GetFileType
 global p_LoadLibraryA
 global p_GetProcAddress
@@ -39,6 +41,7 @@ global p_GetCursorPos
 global p_SetCursorPos
 global p_ClientToScreen
 global p_GetForegroundWindow
+global p_GetSystemMetrics
 global p_ChoosePixelFormat
 global p_SetPixelFormat
 global p_SwapBuffers
@@ -187,6 +190,22 @@ imports_init:
     test rax, rax
     jz   .fail
     mov  [p_GetLastError], rax
+    mov  rcx, rbx
+    lea  rdx, [name_QueryPerformanceCounter]
+    sub  rsp, 32
+    call GetProcAddress
+    add  rsp, 32
+    test rax, rax
+    jz   .fail
+    mov  [p_QueryPerformanceCounter], rax
+    mov  rcx, rbx
+    lea  rdx, [name_QueryPerformanceFrequency]
+    sub  rsp, 32
+    call GetProcAddress
+    add  rsp, 32
+    test rax, rax
+    jz   .fail
+    mov  [p_QueryPerformanceFrequency], rax
     mov  rcx, rbx
     lea  rdx, [name_GetFileType]
     sub  rsp, 32
@@ -404,6 +423,14 @@ imports_init:
     test rax, rax
     jz   .fail
     mov  [p_GetForegroundWindow], rax
+    mov  rcx, rbx
+    lea  rdx, [name_GetSystemMetrics]
+    sub  rsp, 32
+    call GetProcAddress
+    add  rsp, 32
+    test rax, rax
+    jz   .fail
+    mov  [p_GetSystemMetrics], rax
 
     ; ---- gdi32.dll
     lea  rcx, [dll_gdi32]
@@ -949,6 +976,8 @@ name_ReadFile: db "ReadFile", 0
 name_CloseHandle: db "CloseHandle", 0
 name_GetTickCount64: db "GetTickCount64", 0
 name_GetLastError: db "GetLastError", 0
+name_QueryPerformanceCounter: db "QueryPerformanceCounter", 0
+name_QueryPerformanceFrequency: db "QueryPerformanceFrequency", 0
 name_GetFileType: db "GetFileType", 0
 name_LoadLibraryA: db "LoadLibraryA", 0
 name_GetProcAddress: db "GetProcAddress", 0
@@ -975,6 +1004,7 @@ name_GetCursorPos: db "GetCursorPos", 0
 name_SetCursorPos: db "SetCursorPos", 0
 name_ClientToScreen: db "ClientToScreen", 0
 name_GetForegroundWindow: db "GetForegroundWindow", 0
+name_GetSystemMetrics: db "GetSystemMetrics", 0
 name_ChoosePixelFormat: db "ChoosePixelFormat", 0
 name_SetPixelFormat: db "SetPixelFormat", 0
 name_SwapBuffers: db "SwapBuffers", 0
@@ -1047,6 +1077,8 @@ p_ReadFile: resq 1
 p_CloseHandle: resq 1
 p_GetTickCount64: resq 1
 p_GetLastError: resq 1
+p_QueryPerformanceCounter: resq 1
+p_QueryPerformanceFrequency: resq 1
 p_GetFileType: resq 1
 p_LoadLibraryA: resq 1
 p_GetProcAddress: resq 1
@@ -1073,6 +1105,7 @@ p_GetCursorPos: resq 1
 p_SetCursorPos: resq 1
 p_ClientToScreen: resq 1
 p_GetForegroundWindow: resq 1
+p_GetSystemMetrics: resq 1
 p_ChoosePixelFormat: resq 1
 p_SetPixelFormat: resq 1
 p_SwapBuffers: resq 1
