@@ -6,7 +6,7 @@
 
 Windows x64 · 无 CRT · 无游戏引擎 · 一个约 357 KB 的单文件 exe。
 
-**v0.1.1** — 功能更新（2026-12-18） · [更新日志](CHANGELOG.md)（英文）
+**v0.1.1** — 功能更新（2026-12-18） · [更新日志](CHANGELOG.md)
 
 ![树梢上方的白天](docs/screenshots/01-sun-clouds-treetops.png)
 
