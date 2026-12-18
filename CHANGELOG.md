@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.1.1 — docs & public clean-up (2026-12-18)
+
+A maintenance release for the v0.1.0 public preview. Gameplay and the ~177 KB release
+binary are unchanged; this release tidies the mirror's docs, version metadata and
+public-facing text.
+
+**Docs**
+
+- Bilingual READMEs open with left-aligned shields.io **English / 简体中文** buttons
+  instead of plain text language links.
+- README and CHANGELOG now agree on the 3×4 crafting panel, workbench gate, 177 KB
+  executable and 18-screenshot gallery.
+- `tools/README.md` is clean again: readable table rows and tool paths, no stray control
+  characters, and the bundled NASM 2.16.03 executable checksum recorded
+  (`a93276636266516421cc9b422f47476c21f7a2949f1ae251556b2f1d33a3be04`).
+
+**Public clean-up**
+
+- LICENSE copyright credits the VoxelASM contributors instead of a personal handle.
+- Screenshot legal notes refer to textures from a separately installed Minecraft 1.7.10
+  client; no author-local paths, emails, credentials or private-repository references are
+  included in the published tree.
+- Version metadata is aligned with the `v0.1.1` release tag (the `v0.1.0` tag remains the
+  first public preview).
+
 ## v0.1.0 — first public preview (2026-12-15)
 
 The first public snapshot of VoxelASM: a Minecraft 1.7.10-style voxel sandbox written

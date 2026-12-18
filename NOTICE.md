@@ -12,8 +12,8 @@ textures, no sound files and no Minecraft fonts are distributed here.
 
 ## Screenshots
 
-`docs/screenshots/*.png` are in-game captures made by the author using the block textures
-from their own Minecraft 1.7.10 client. Those textures are the property of Mojang
+`docs/screenshots/*.png` are in-game captures made using block textures from a separately
+installed Minecraft 1.7.10 client. Those textures are the property of Mojang
 Studios. The screenshots are included **for demonstration only**:
 
 - they are **not** licensed under the repository's MIT license;

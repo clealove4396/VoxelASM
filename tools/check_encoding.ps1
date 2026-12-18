@@ -1,7 +1,7 @@
 # check_encoding.ps1 - fail if any tracked text file is not valid UTF-8 without BOM,
 #                      or contains a U+FFFD replacement char (a sign of a bad round trip).
 #
-# Why: a PowerShell 5.1 `Set-Content` (default ANSI/CP936 on the author's
+# Why: a PowerShell 5.1 `Set-Content` (default ANSI/CP936 on a local Windows
 # machine) once rewrote UTF-8 text as GBK and silently lost bytes. This guard
 # makes that impossible to commit unnoticed. `git` is required (we scan tracked
 # files); build.ps1 checks for it up front.
