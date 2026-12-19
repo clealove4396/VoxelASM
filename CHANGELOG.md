@@ -2,12 +2,109 @@
 
 ## English
 
+## v0.1.2 — survival mechanics and command update (2026-12-19)
+
+This release focuses on 1.7.10-style survival rules, block updates and command
+usability. The assembly source grows from about 43,000 to **50,361 lines** and the
+executable from 365,925 to **462,043 bytes** (~451 KB). The test suite passes all
+**57** static table checks.
+
+**Chat and command ergonomics**
+
+- The chat input line now has a real editing cursor: `Left`/`Right`, `Home`/`End`,
+  mid-line insertion, `Backspace` and `Delete`, with the caret drawn at its real
+  position. History/draft restore places the cursor at the end of the restored text.
+- `/give` accepts item names as well as ids, including common display/short names,
+  compound/plural aliases and an optional `minecraft:` prefix; `_`/`-` separators are
+  accepted. Counts remain strict integers in 1–384 and failed gives roll back whole.
+- `/craft` normalizes names (case, spaces, `_`/`-`, optional `minecraft:` prefix) and
+  accepts short aliases for outputs such as planks, sticks, bricks, pickaxes, armour
+  and the leather tunic.
+- `/summon` accepts case-insensitive singular/plural names and an optional
+  `minecraft:` prefix.
+- `/time` uses the clock mapping 0 = midnight, 50 = noon, 100 = midnight
+  and adds friendly names: `midday`/`noontime` = noon, `sunset`/`sundown`/`evening`/
+  `twilight`/`evenfall`/`eventide` = dusk, `sunup`/`sunrise`/`morning`/`daybreak`/
+  `dawning` = dawn, and nine-letter `nightfall` = night. `/time freeze` and
+  `/time resume` stop and restart the daylight clock; setting a time while frozen
+  does not unfreeze it.
+- `/weather` adds natural-weather names (`natural`, `auto`, `off`, `none`), synonyms
+  (`sunny`, `rainy`, `snowy`, `storm`, `hail`) and an optional integer duration
+  1–3600 seconds. A timed override returns to natural weather when its countdown
+  expires; permanent overrides remain unchanged.
+
+**Hunger, air and survival**
+
+- Incremental **hunger, saturation and exhaustion**. Eating apples/porkchops restores
+  food and saturation instead of healing instantly; a full food bar rejects eating.
+  Sprinting requires food above 6. Natural regeneration depends on food and
+  saturation, with a faster saturated path and a slower high-food path; at zero food,
+  starvation hurts until health reaches 1. Exhaustion comes from movement (more when
+  sprinting), jumps/sprint-jumps, attacks, damage, broken blocks and healing, and is
+  charged before regeneration/starvation each tick.
+- Damage keeps its food timer across hits, while death/respawn restores fresh food,
+  saturation, exhaustion, regeneration timers and fractional heal progress.
+  Environmental damage (drowning, suffocation, starvation, fall damage) bypasses
+  armour; ordinary melee, projectile and explosion damage still uses armour.
+- **Underwater breathing and drowning**: air drains while the eyes are underwater,
+  refills on surfacing and causes drowning damage when exhausted. The oxygen bubble
+  HUD is gated by actual eye submersion; full-air bubbles remain visible underwater,
+  and dry land never shows a stale bubble bar.
+- **Suffocation** while the head is inside an opaque solid block; water, glass,
+  leaves and other non-solid blocks are safe. The suffocation phase resets when the
+  eye cell becomes safe or the player respawns, and one lethal batch cannot keep
+  damaging the freshly respawned player.
+- Fall damage now ignores armour and rounds a partial block up after the first three
+  safe blocks; water resets fall distance. Landing a falling attack can deal a 1.5×
+  critical hit. Several recipes were corrected to their 1.7.10 shapes: sticks give 4
+  from 2 planks, stone bricks use 4 stone, the leather tunic uses 8 leather, and both
+  the wooden pickaxe and leather tunic need a nearby workbench (the stone pickaxe
+  already did). `/heal` also clears fractional heal progress.
+
+**World updates and mobs**
+
+- **Leaf decay**: leaves with no supporting log within Manhattan distance 4 decay
+  after log removal or when placed as an orphan; natural tree canopies stay intact.
+- **Grass updates**: exposed grass spreads to adjacent dirt; grass under an opaque
+  block turns back to dirt. Grass drops dirt, glass drops nothing and leaves never
+  drop themselves; zero-id drops are skipped.
+- Zombies and skeletons burn in daylight only when they can see the sky. Opaque cover
+  blocks sunlight, while glass and leaves do not; water and global rain extinguish or
+  prevent the burn. Daylight burn still only applies to appropriate undead mobs.
+- Mining is slower underwater when the eyes are submerged and slower again while
+  airborne; the two penalties stack. Natural regeneration and starvation share one
+  food timer, with exhaustion charged first.
+
+**HUD, death and respawn**
+
+- HUD additions: always-visible hunger bar, half-heart icon for odd health, half-pip
+  icon for odd food, oxygen bubbles while actually underwater (including full air),
+  and refreshed starvation/armour display behaviour.
+- Any lethal hit now respawns with a coherent fresh state immediately: cleared hurt
+  flash, sprint, wet/water flags, zero velocity, grounded, updated eye/camera
+  position, full air and food/saturation, zero exhaustion/timers/fractional heals,
+  and cleared suffocation phase. The out-of-world safety reposition clears stale wet
+  and sprint state too. These are runtime fixes; the on-disk format remains the
+  compatible `MCASM8` layout.
+
+**Documentation and screenshots**
+
+- README (English and Chinese), this changelog, architecture notes, tools/assets
+  notes and notice text are updated for this release's executable size, line counts,
+  mechanics, commands and controls.
+- All 27 screenshots are recaptured from this build. New captures show full/low oxygen
+  bubbles, the hunger bar, a half heart and a half hunger pip;
+  `18-procedural-atlas.png` is regenerated from a texture-free fallback build.
+  `tools/shots.ps1` refreshes the 26 textured captures and preserves the procedural
+  capture when real textures are installed.
+- Asset, log and save paths are relative to the repository root, so the checkout can
+  be placed in any directory. No Minecraft/Mojang asset files are included.
+
 ## v0.1.1 — feature update (2026-12-18)
 
-This release brings the public snapshot forward from v0.1.0 to the current playable
-build: about **42,000 lines** of x86-64 assembly, a **365,925-byte** (~357 KB)
-Windows executable, and 57 static table-size checks. Compared with v0.1.0, the
-following player-visible features are new.
+This release adds the following player-visible features on top of v0.1.0. The build
+has about **42,000 lines** of x86-64 assembly, a **365,925-byte** (~357 KB) Windows
+executable, and 57 static table-size checks.
 
 **New mobs and items**
 
@@ -40,8 +137,8 @@ following player-visible features are new.
 - `/give` now accepts every real item id 1–23 (including wool, tools and armour
   ingredients), remains strict about counts, and rolls back on a full bag.
 - `/time` accepts the numeric form and now also names: `day`/`noon` → 0.25,
-  `dusk` → 0.50, `night`/`midnight` → 0.75, `dawn` → 0.00. The public numeric
-  mapping is retained: 0 = midnight, 50 = noon, 100 = midnight again.
+  `dusk` → 0.50, `night`/`midnight` → 0.75, `dawn` → 0.00. The numeric mapping is
+  0 = midnight, 50 = noon, 100 = midnight again.
 - `/tp` accepts relative coordinates on each axis: `~` (same cell), `~N` and `~-N`,
   based on the player's current floor cell, and can mix them with absolute
   integers. Oversized offsets saturate and clamp to the world.
@@ -85,16 +182,13 @@ following player-visible features are new.
   NASM, MinGW-w64 `ld` and `kernel32` at link time.
 - Four new screenshots (`19-creeper.png`, `20-skeleton.png`, `21-spider.png`,
   `22-chicken.png`) document the new mobs; the gallery has 22 images.
-- Public mirror hygiene: local absolute paths were replaced with relative paths,
-  window/class/demo text uses the VoxelASM name, LICENSE credits the VoxelASM
-  contributors, screenshot notes were made generic, and `tools/README.md`
-  records the bundled NASM 2.16.03 checksum.
-- Bilingual READMEs were rewritten to describe this feature set instead of the
-  v0.1.0 preview.
+- Portability and packaging: assets, logs and saves use relative paths; the window
+  class, title and demo text use the VoxelASM name; LICENSE credits the VoxelASM
+  contributors; `tools/README.md` records the bundled NASM 2.16.03 checksum.
 
-## v0.1.0 — first public preview (2026-12-15)
+## v0.1.0 — first release (2026-12-15)
 
-The first public snapshot of VoxelASM: a Minecraft 1.7.10-style voxel sandbox written
+The first release of VoxelASM: a Minecraft 1.7.10-style voxel sandbox written
 from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game engine.
 
 **Platform**
@@ -157,11 +251,83 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 
 ## 中文
 
+## v0.1.2 — 生存机制与命令更新（2026-12-19）
+
+本版重点更新 1.7.10 风格的生存规则、方块更新和命令易用性。汇编源码从约 4.3 万行
+增至 **50,361 行**，可执行文件从 365,925 字节增至 **462,043 字节**（约 451 KB），
+**57** 项静态表检查全部通过。
+
+**聊天与命令**
+
+- 聊天输入行加入真正的编辑光标：`Left`/`Right`、`Home`/`End`、行中插入、
+  `Backspace`、`Delete`，光标方块按真实位置绘制；历史和草稿恢复后光标落在末尾。
+- `/give` 除编号外可用物品名称，包括常用显示名/简称、复数与复合别名及可选
+  `minecraft:` 前缀，接受 `_`/`-` 分隔；数量仍严格为 1–384，放不下整笔回滚。
+- `/craft` 规范名字（大小写、空格、`_`/`-`、可选 `minecraft:` 前缀），并支持木板、
+  木棍、石砖、镐、护甲和皮革胸甲等产物的短别名。
+- `/summon` 不区分大小写，接受单复数名和可选 `minecraft:` 前缀。
+- `/time` 保留公开数字时钟（0=午夜、50=正午、100=回到午夜），新增名称：
+  `midday`/`noontime`=正午，`sunset`/`sundown`/`evening`/`twilight`/`evenfall`/
+  `eventide`=黄昏，`sunup`/`sunrise`/`morning`/`daybreak`/`dawning`=黎明，
+  九字母 `nightfall`=夜晚。`/time freeze` 冻结昼夜时钟，`/time resume` 重启；
+  冻结时设置时间不会自行解冻。
+- `/weather` 新增自然天气名（`natural`、`auto`、`off`、`none`）、同义名
+  （`sunny`、`rainy`、`snowy`、`storm`、`hail`）以及可选整数秒数 1–3600。
+  定时覆盖倒计时结束自动回自然天气；不带时间的强制覆盖保持永久。
+
+**饥饿、氧气与生存**
+
+- 增量式**饥饿、饱和度与消耗度**。吃苹果/猪排只恢复饥饿和饱和度，不再瞬间回血；
+  饥饿值已满时拒绝进食。疾跑需要饥饿值高于 6。自然回血取决于饥饿和饱和度：
+  有饱和度时走较快的 0.5 秒路径，否则在高饥饿值走较慢路径；饥饿归零后会持续
+  挨饿直到生命只剩 1。移动（疾跑更多）、普通跳/疾跑跳、攻击、受伤、破坏方块和
+  回血都会产生消耗度，并且每 tick 先结算消耗度，再处理回血/挨饿。
+- 受伤不会重置食物计时器；死亡重生则立即恢复全新饥饿、饱和度、消耗度、回血计时
+  和小数回血进度。溺水、窒息、挨饿、摔落属于环境伤害，绕过护甲；普通近战、
+  弹射物和爆炸仍走护甲减免与耐久消耗。
+- **水下呼吸与溺水**：双眼没入水下时氧气下降，浮出水面恢复，耗尽后造成溺水伤害。
+  氧气泡泡 HUD 严格由实际入水眼格控制：水下满氧气仍显示泡泡，干地上不会残留旧气泡。
+- **窒息**：头在不透明实心方块内会受伤，水、玻璃、树叶等非实心方块安全。眼格变安全
+  或玩家重生后窒息相位清零；致死的那一批 tick 不会继续伤害刚重生的玩家。
+- 摔落伤害绕过护甲，前三格安全，剩余不足一格向上取整；入水重置坠落距离。
+  下落中攻击可打出 1.5 倍暴击。配方与 1.7.10 对齐：2 木板→4 木棍、4 石头→4 石砖、
+  皮革胸甲需要 8 皮革；木镐和皮革胸甲需要附近有工作台（石镐原本就需要）。
+  `/heal` 同时清除小数回血进度。
+
+**世界更新与生物**
+
+- **树叶衰减**：原木被移除，或单独放置的树叶周围曼哈顿距离 4 格内没有原木支撑时
+  会衰减消失；自然树冠保持完整。
+- **草方块更新**：露天的草会蔓延到相邻泥土，被不透明方块压住的草会变回泥土。
+  草掉泥土，玻璃什么都不掉，树叶不会掉自身，id 为 0 的掉落直接跳过。
+- 僵尸和骷髅只在能看见天空的白天燃烧。不透明遮挡能挡阳光，玻璃和树叶不能；
+  泡在水里或全局降雨会灭火/阻止燃烧。白昼燃烧只作用于对应的亡灵生物。
+- 双眼在水下时挖掘更慢，腾空时再额外减速，两层惩罚会叠加。自然回血和挨饿共用
+  同一个食物计时器，消耗度始终先结算。
+
+**HUD、死亡与重生**
+
+- HUD：常驻饥饿条、奇数生命的半颗心、奇数饥饿的半格、仅在真正入水时出现的氧气
+  泡泡（含满氧气），以及挨饿/护甲显示行为同步更新。
+- 任意致死攻击现在立即以一致的崭新状态重生：清除受伤红闪、疾跑、潮湿/水中标志、
+  速度归零、落地、更新眼睛和相机位置、满氧气与满食物/饱和度、清零消耗度/计时器/
+  小数回血、重置窒息相位。掉出世界保护重定位也清除过期潮湿与疾跑状态。这些是
+  运行期修复，磁盘格式仍是兼容的 `MCASM8` 布局。
+
+**文档与截图**
+
+- 中英文 README、本更新日志、架构说明、工具/素材说明和 NOTICE 均按本版的可执行
+  文件大小、行数、机制、命令与操作更新。
+- 全部 27 张截图都由当前构建重拍。新增满/低氧气泡泡、饥饿条、半颗心、半格饥饿值；
+  `18-procedural-atlas.png` 由无贴图回退构建重新拍摄。`tools/shots.ps1` 会刷新
+  26 张真实贴图画面，并在存在真实贴图时保留程序化回退截图。
+- 素材、日志和存档路径均相对仓库根目录，克隆到任意目录都能运行。仓库不包含任何
+  Minecraft/Mojang 素材文件。
+
 ## v0.1.1 — 功能更新（2026-12-18）
 
-本次发布把公开镜像从 v0.1.0 推进到当前可玩版本：约 **42,000 行 x86-64 汇编**、
+v0.1.1 在 v0.1.0 基础上新增以下玩家可见内容。此版本约有 **42,000 行 x86-64 汇编**、
 **365,925 字节（约 357 KB）** 的 Windows 可执行文件，以及 **57 项**静态表尺寸检查。
-与 v0.1.0 相比，新增了以下玩家可见内容。
 
 ### 新生物与新物品
 
@@ -185,7 +351,7 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 - `/give` 现在支持所有真实物品 id 1–23（包括羊毛、工具与护甲材料），继续严格校验数量，
   满包时整体回滚。
 - `/time` 支持数字形式，并新增名字别名：`day`/`noon` → 0.25、`dusk` → 0.50、
-  `night`/`midnight` → 0.75、`dawn` → 0.00。公开版的数字映射保持不变：
+  `night`/`midnight` → 0.75、`dawn` → 0.00。数字映射为：
   0 = 午夜、50 = 正午、100 = 回到午夜。
 - `/tp` 每轴都支持相对坐标：`~`（当前格）、`~N`、`~-N`，以玩家当前所在格向下取整为基准，
   并可和绝对整数混用；超大偏移饱和后夹到世界边界内。
@@ -218,14 +384,13 @@ from scratch in pure x86-64 assembly (NASM) for Windows, with no CRT and no game
 - `tools/check_tables.py` 共 57 项静态检查；链接时仍然只需要 NASM、MinGW-w64 `ld` 和 `kernel32`。
 - 新增 4 张截图（`19-creeper.png`、`20-skeleton.png`、`21-spider.png`、`22-chicken.png`），
   截图画廊共 22 张。
-- 公开镜像清理：本地绝对路径改为相对路径；窗口类名、标题与演示文字统一使用 VoxelASM；
-  LICENSE 版权归 VoxelASM contributors；截图说明改为通用表述；`tools/README.md` 记录内置
+- 可移植性与打包：素材、日志和存档使用相对路径；窗口类名、标题与演示文字统一使用
+  VoxelASM；LICENSE 版权归 VoxelASM contributors；`tools/README.md` 记录内置
   NASM 2.16.03 的 SHA-256。
-- 中英文 README 已按本次完整功能重写，不再是 v0.1.0 预览版内容。
 
-## v0.1.0 — 首个公开预览（2026-12-15）
+## v0.1.0 — 首个发行版本（2026-12-15）
 
-VoxelASM 的首个公开快照：用纯 x86-64 汇编（NASM）从零重写、面向 Windows 的
+VoxelASM 的首个发行版本：用纯 x86-64 汇编（NASM）从零重写、面向 Windows 的
 Minecraft 1.7.10 风格体素沙盒，无 CRT、无游戏引擎。
 
 ### 平台

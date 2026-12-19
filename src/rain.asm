@@ -44,6 +44,7 @@ extern pEyeX, pEyeY, pEyeZ
 extern fwdX, fwdZ            ; camera forward x/z, refreshed by main each frame
 extern dayTime
 extern weatherForce          ; M126: runtime-only override (0 natural, 1 clear, 2 rain, 3 snow)
+extern weatherForceT         ; M149: runtime timed override seconds (0 = no countdown)
 extern world_surface_top     ; M74: shared landing surface (was world_get_block)
 extern play_sfx             ; M61: thunder (index 7)
 
@@ -98,6 +99,25 @@ section .text
 ; ---------------------------------------------------------------------------
 rain_tick:
     sub  rsp, 40
+    ; ---- M149: optional timed override.  weatherForceT > 0 counts down by
+    ;      the real dt in XMM0; when it reaches zero the forced state is
+    ;      cleared to natural (0) before the normal branch below, so this
+    ;      tick and the following snow_tick both see natural weather.  Zero
+    ;      means no countdown (old permanent override / natural default).
+    movss xmm1, [weatherForceT]
+    xorps xmm2, xmm2
+    comiss xmm1, xmm2
+    jbe  .rt_timer_done
+    subss xmm1, xmm0
+    comiss xmm1, xmm2
+    ja   .rt_timer_store
+    xorps xmm1, xmm1
+    movss [weatherForceT], xmm1
+    mov  dword [weatherForce], 0
+    jmp  .rt_timer_done
+.rt_timer_store:
+    movss [weatherForceT], xmm1
+.rt_timer_done:
     ; ---- M126: forced-weather override.  weatherForce==0 keeps the original
     ;      dayTime-window logic below untouched.  clear(1)/snow(3) take the
     ;      original dry tail; rain(2) forces wet with fade 1 and then shares

@@ -25,14 +25,19 @@ global pX, pY, pZ, pVX, pVY, pVZ, pYaw, pPitch, pOnGround
 global pFallStart, inWater, deltaT, gravityDt
 global hitX, hitY, hitZ, rayOk
 global rayScratch              ; M134: ray_hit scratch block, snapshotted by repair_probe
-global pEyeX, pEyeY, pEyeZ
-global pHealth, pDeaths, player_hurt
+global pEyeX, pEyeY, pEyeZ, eyeH
+global pHealth, pDeaths, player_hurt, player_hurt_env
+global pSprinting
 extern hurtFlash
+extern eyeWet
+extern pBreath, breathAcc
+extern pSat, regenHealAcc, suffAcc, regenT
 extern toast_show
 global szBrokenMsg
 extern armorHp
 extern play_sfx
-extern regenT
+extern pFood
+extern pExhaust
 extern world_find_spawn
 global player_collide_at
 global player_trace_y
@@ -220,6 +225,8 @@ player_tick:
     push r12
     sub  rsp, 48                    ; 24 + 48 = 72 -> rsp == 0 (mod 16) at calls
 
+    movss xmm0, [pY]                ; M210 review: previous feet Y for swept water
+    movss [pPrevY], xmm0
     mov  r12d, ecx
 
     ; ---- wish direction in yaw space
@@ -329,6 +336,7 @@ player_tick:
     ;      input (wishF > 0) and only out of liquid; sneak applies the same
     ;      0.3 factor on the already-normalised horizontal velocity.  With
     ;      neither stance the velocity is left untouched.
+    mov  dword [pSprinting], 0      ; M263: only set when sprint really applies
     test r12d, 32
     jnz  .m104_sneak
     test r12d, 64
@@ -337,6 +345,10 @@ player_tick:
     jle  .m104_stance_done
     cmp  dword [inWater], 0
     jne  .m104_stance_done
+    ; M218 (faithful 1.7.10): sprinting requires food level > 6
+    cmp  dword [pFood], 6
+    jle  .m104_stance_done
+    mov  dword [pSprinting], 1
     movss xmm0, [sprintMul]
     jmp  .m104_stance_apply
 .m104_sneak:
@@ -375,6 +387,15 @@ player_tick:
     jnz  .nojump
     cmp  dword [pOnGround], 0
     je   .nojump
+    ; M220 (faithful 1.7.10): jumping adds exhaustion: 0.2 sprint-jump, 0.05 walk-jump
+    movss xmm0, [jumpExhWalk]
+    cmp  dword [pSprinting], 0      ; M264: use the same real sprint state
+    je   .jump_exh_add
+    movss xmm0, [jumpExhSprint]
+.jump_exh_add:
+    movss xmm1, [pExhaust]
+    addss xmm1, xmm0
+    movss [pExhaust], xmm1
     movss xmm0, [jumpSpeed]
     movss [pVY], xmm0
     mov  dword [pOnGround], 0
@@ -509,6 +530,68 @@ player_tick:
 
     ; ---- fall damage: track the highest point while airborne, bill the drop on
     ;      landing. Three blocks are free, every block beyond that costs one.
+    ; M210 review: water check AFTER movement. Sweep the column at current x/z
+    ; from previous feet Y to current feet Y (inclusive) so a single-frame
+    ; crossing into/through water resets fall distance and prevents damage.
+    push r13
+    push r14
+    sub  rsp, 16
+    movss xmm0, [pX]
+    cvttss2si eax, xmm0
+    mov  [rsp+0], eax
+    movss xmm0, [pZ]
+    cvttss2si eax, xmm0
+    mov  [rsp+4], eax
+    movss xmm0, [pY]
+    addss xmm0, [feetEps]
+    cvttss2si eax, xmm0             ; cur feet cell y
+    movss xmm0, [pPrevY]
+    addss xmm0, [feetEps]
+    cvttss2si edx, xmm0             ; prev feet cell y
+    cmp  eax, edx
+    jl   .fd_lo_cur
+    mov  [rsp+8], edx
+    mov  [rsp+12], eax
+    jmp  .fd_sweep_clamp
+.fd_lo_cur:
+    mov  [rsp+8], eax
+    mov  [rsp+12], edx
+.fd_sweep_clamp:
+    cmp  dword [rsp+8], 0
+    jge  .fd_sweep_lo_ok
+    mov  dword [rsp+8], 0
+.fd_sweep_lo_ok:
+    cmp  dword [rsp+12], 63
+    jle  .fd_sweep_hi_ok
+    mov  dword [rsp+12], 63
+.fd_sweep_hi_ok:
+    mov  r13d, [rsp+8]
+.fd_sweep_loop:
+    cmp  r13d, [rsp+12]
+    jg   .fd_sweep_none
+    mov  ecx, [rsp+0]
+    mov  edx, r13d
+    mov  r8d, [rsp+4]
+    call world_get_block
+    cmp  eax, 7
+    je   .fd_sweep_water
+    inc  r13d
+    jmp  .fd_sweep_loop
+.fd_sweep_water:
+    add  rsp, 16
+    pop  r14
+    pop  r13
+    jmp  .fd_water
+.fd_sweep_none:
+    add  rsp, 16
+    pop  r14
+    pop  r13
+    jmp  .fd_dry
+.fd_water:
+    movss xmm0, [pY]
+    movss [pFallStart], xmm0
+    jmp  .fd_done
+.fd_dry:
     cmp  dword [pOnGround], 0
     je   .fd_air
     movss xmm0, [pFallStart]
@@ -518,8 +601,14 @@ player_tick:
     comiss xmm0, xmm1
     jbe  .fd_reset
     cvttss2si eax, xmm0
+    ; M282 faithful 1.7.10: damage = ceil(fallDistance - 3.0), not floor.
+    cvtsi2ss xmm1, eax
+    comiss xmm0, xmm1
+    jbe  .fd_floor_exact
+    inc  eax                        ; any positive fraction rounds up
+.fd_floor_exact:
     mov  ecx, eax
-    call player_hurt
+    call player_hurt_env             ; M224: fall damage bypasses armor (1.7.10)
 .fd_reset:
     movss xmm0, [pY]
     movss [pFallStart], xmm0
@@ -543,6 +632,10 @@ player_tick:
     movss [pVX], xmm0
     movss [pVY], xmm0
     movss [pVZ], xmm0
+    movss xmm0, [pY]                 ; M275: repositioned at y=30 starts a fresh fall
+    movss [pFallStart], xmm0
+    mov  dword [eyeWet], 0           ; M313: left void/water; clear stale HUD eye-wet
+    mov  dword [pSprinting], 0       ; M317: teleport stops sprint (zero velocity)
 .alive:
     ; eye position for the camera / raycast
     movss xmm0, [pX]
@@ -681,8 +774,12 @@ ray_hit:
 player_hurt:
     push rbx
     sub  rsp, 32
+    mov  r8d, [hurtNoArmor]
+    mov  dword [hurtNoArmor], 0
     test ecx, ecx
     jle  .ph_out
+    test r8d, r8d
+    jnz  .ph_noarmor
     ; ---- M56: a worn leather tunic soaks half the incoming damage (rounded
     ;      up) and loses 1 point per hit; at 0 it is gone. One point still
     ;      gets through, so armor never makes the player invulnerable.
@@ -707,7 +804,12 @@ player_hurt:
     mov  ecx, 1
 .ph_noarmor:
     sub  [pHealth], ecx
-    mov  dword [regenT], 0          ; M41: any hit restarts the healing timer
+    ; M221 (faithful 1.7.10): taking damage adds 0.1 exhaustion
+    movss xmm0, [pExhaust]
+    addss xmm0, [hurtExh]
+    movss [pExhaust], xmm0
+    ; M259 faithful 1.7.10: taking damage does NOT reset FoodStats.foodTimer.
+    ; The shared regenT timer keeps its progress across hits.
     ; ---- every hit flashes the frame red, lethal or not
     mov  dword [hurtFlash], 0x3F800000      ; 1.0f
     ; ---- M33: a grunt on every hit; death gets the longer thump below
@@ -726,14 +828,44 @@ player_hurt:
     movss [pVY], xmm0
     movss [pVZ], xmm0
     mov  dword [pHealth], 20
+    movss xmm0, [pY]                 ; M274: respawn clears any old fall baseline
+    movss [pFallStart], xmm0
+    mov  dword [hurtFlash], 0        ; M276: fresh player has no red hurt overlay
+    mov  dword [pSprinting], 0       ; M277: fresh respawn stops sprinting
+    mov  dword [eyeWet], 0           ; M290: fresh respawn is dry/solid ground
+    mov  dword [inWater], 0
+    mov  dword [pOnGround], 1
+    movss xmm0, [pX]                 ; M292: move eye/camera to the respawn head
+    movss [pEyeX], xmm0
+    movss xmm0, [pY]
+    addss xmm0, [eyeH]
+    movss [pEyeY], xmm0
+    movss xmm0, [pZ]
+    movss [pEyeZ], xmm0
+    mov  dword [pBreath], 300        ; M297: fresh respawn has full air at once
+    mov  dword [breathAcc], 0
+    mov  dword [pFood], 20           ; M299: fresh food/saturation/timers at once
+    mov  dword [pSat], 0x40A00000    ; 5.0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    mov  dword [suffAcc], 0
     inc  dword [pDeaths]
 .ph_out:
     add  rsp, 32
     pop  rbx
     ret
 
+; M213: environmental damage (drowning/suffocation) bypasses armor, as in 1.7.10
+player_hurt_env:
+    mov  dword [hurtNoArmor], 1
+    jmp  player_hurt
+
 section .data
 szBrokenMsg db "TUNIC BROKEN", 0
+hurtNoArmor dd 0
+hurtExh    dd 0.1
+pSprinting dd 0
 startX      dd 24.5
 startY      dd 45.0
 startZ      dd 24.5
@@ -741,6 +873,8 @@ startPitch  dd -0.25
 walkSpeed   dd 4.3
 sneakMul    dd 0.3
 sprintMul   dd 1.3
+jumpExhWalk dd 0.05
+jumpExhSprint dd 0.2
 jumpSpeed   dd 8.2
 gravityDt   dd -0.4666667
 gravityPerSecPerSec dd -28.0
@@ -786,6 +920,7 @@ pVY     resd 1
 pVZ     resd 1
 pYaw    resd 1
 pPitch  resd 1
+pPrevY  resd 1                 ; M210 review: feet Y at start of tick
 pEyeX   resd 1
 pEyeY   resd 1
 pEyeZ   resd 1

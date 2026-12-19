@@ -48,18 +48,18 @@ Each frame renders in this order (see `main.asm` around the render block):
 
 | File | Lines* | Responsibility |
 |---|---:|---|
-| `main.asm` | ~31,200 | window, input, GL dispatch, main loop, HUD and bitmap text, inventory/crafting UI, chat and commands, save/log glue, photo mode, selftest probes |
-| `world.asm` | ~2,375 | block table, 80×64×80 world array, 16×16 chunk meshing, raycast/place, terrain generation, save/load format, procedural atlas fallback |
-| `entity.asm` | ~4,012 | mob arrays and AI (pig/cow/sheep/chicken/zombie/creeper/skeleton/spider), arrows, dropped items, damage/drops, mob rendering, entity save section |
-| `imports.asm` | ~1,157 | generated import table (Win32, OpenGL, winsock, winmm) |
-| `player.asm` | ~755 | player movement (sprint/sneak), collision, camera, health, inventory |
-| `net.asm` | ~665 | TCP server/client, block and world sync |
-| `sky.asm` | ~658 | day/night gradient, sun, moon, stars, cloud layer |
-| `particles.asm` | ~501 | shared particle pool for block/mob/arrow debris |
-| `rain.asm` | ~371 | rain streaks, splashes, thunder/lightning |
-| `snow.asm` | ~345 | snowflakes and settled snow specks |
+| `main.asm` | ~38,500 | window, input, GL dispatch, main loop, HUD and bitmap text, inventory/crafting UI, chat and commands, save/log glue, photo mode, selftest probes |
+| `world.asm` | ~2,900 | block table, 80×64×80 world array, 16×16 chunk meshing, raycast/place, terrain generation, leaf decay and grass updates, save/load format, procedural atlas fallback |
+| `entity.asm` | ~4,200 | mob arrays and AI (pig/cow/sheep/chicken/zombie/creeper/skeleton/spider), arrows, dropped items, damage/drops, mob rendering, entity save section |
+| `imports.asm` | ~1,170 | generated import table (Win32, OpenGL, winsock, winmm) |
+| `player.asm` | ~935 | player movement (sprint/sneak), collision, camera, health, hunger, air, inventory |
+| `net.asm` | ~700 | TCP server/client, block and world sync |
+| `sky.asm` | ~680 | day/night gradient, sun, moon, stars, cloud layer |
+| `particles.asm` | ~520 | shared particle pool for block/mob/arrow debris |
+| `rain.asm` | ~410 | rain streaks, splashes, thunder/lightning |
+| `snow.asm` | ~360 | snowflakes and settled snow specks |
 
-\* approximate, comment-heavy; about 42,000 lines in total.
+\* approximate, comment-heavy; **50,361 lines** in total including the generated import table.
 
 ## World and rendering data
 
@@ -72,8 +72,31 @@ Each frame renders in this order (see `main.asm` around the render block):
 - Items, mobs, arrows and particles share the same flat-shaded cube path so they can be
   drawn in immediate mode with the fixed-function pipeline.
 - Mobs: pigs, cows and sheep wander/flee; chickens roam and spawn naturally in daytime;
-  zombies hunt and burn in daylight; creepers approach, fuse and explode; skeletons fire
-  arrows; spiders lunge and bite. The table holds up to 16 mobs.
+  zombies hunt and skeletons fire arrows; creepers approach, fuse and explode; spiders
+  lunge and bite. Zombies and skeletons burn in daylight only when sky-exposed; water
+  and rain prevent the burn, opaque roofs block sunlight, glass and leaves do not.
+  The table holds up to 16 mobs.
+
+## Survival tick and block updates
+
+The per-tick order is part of the behaviour, not an implementation detail. The main
+loop advances air/breath first, then suffocation, then hunger/exhaustion, then
+regeneration or starvation. Exhaustion is charged before healing, so a sprinting player
+cannot use the same tick's food for free regeneration. Damage keeps the shared food
+timer; death and respawn reset the whole runtime survival state together.
+
+`player.asm` owns health, hunger (20 points), saturation, exhaustion, breath (300 ticks
+of air) and the pure movement/collision helpers. `world.asm` exposes the block queries
+used by suffocation and eye-wet checks. Environmental damage (drowning, suffocation,
+starvation and fall damage) goes through the armour-bypassing path; ordinary melee,
+projectile and explosion damage goes through armour and durability first. Fall damage
+is `ceil(distance - 3.0)` for positive remainders. Oxygen bubbles and the hunger bar
+are runtime HUD values and are not stored in the save.
+
+Block updates: removing/placing logs calls the leaf-decay scan (leaves need a log within
+Manhattan distance 4); digging/placing near grass runs the grass spread/death rules.
+Drops are data driven: grass -> dirt, glass -> nothing, leaves -> never themselves, and
+zero-id drops are skipped.
 
 ## Save format
 
@@ -96,15 +119,19 @@ retry every 120 frames.
 
 All text uses a bitmap font table generated into the binary; the HUD is drawn as flat
 quads in screen space with a fixed virtual coordinate system. Chat is a 4-line ring
-buffer plus an input line with an 8-entry history ring and draft restore. Commands:
-`/help`, `/give`, `/tp` (absolute or relative `~`), `/time` (numeric or named aliases),
-`/craft`, `/summon`, `/weather`, `/fill` (optional replace filter), `/heal`, `/clear`.
-Arguments are validated strictly and bad input never changes state.
+buffer plus an input line with a real editing cursor, an 8-entry history ring and draft
+restore. Commands: `/help`, `/give` (ids or names), `/tp` (absolute or relative `~`),
+`/time` (numeric clock, named aliases, freeze/resume), `/craft` (number or
+normalized names/aliases), `/summon` (singular/plural names), `/weather` (natural,
+synonyms, optional 1–3600 second timeout), `/fill` (optional replace filter), `/heal`,
+`/clear`. Arguments are validated strictly and bad input never changes state.
 
-Controls: WASD, Ctrl sprint, Shift sneak (with edge guard), Space jump, mouse look,
-left dig, right place/use, middle-click pick block, wheel cycle non-empty slots,
-1–6 select hotbar slots, Q drop one, Shift+Q drop the stack, E inventory, T chat
-(Up/Down history), ESC pause, M mute, F3 debug overlay.
+Controls: WASD, Ctrl sprint (food above 6), Shift sneak (with edge guard), Space jump,
+mouse look, left dig/attack, right place/use, middle-click pick block, wheel cycle
+non-empty slots, 1–6 select hotbar slots, Q drop one, Shift+Q drop the stack,
+E inventory, T chat (Left/Right/Home/End/Delete edit, Up/Down history), ESC pause,
+M mute, F3 debug overlay. The HUD includes half-heart, hunger/half-pip and contextual
+oxygen bubbles.
 
 ## Build pipeline
 
@@ -116,7 +143,7 @@ left dig, right place/use, middle-click pick block, wheel cycle non-empty slots,
 4. `tools/make_sfx.ps1` — synthesise the missing WAV files
 5. `tools/gen_imports.py` — regenerate `src/imports.asm`
 6. `tools/check_tables.py` — 57 static table-size checks
-7. NASM assembles every `src/*.asm` (except `test_*`)
+7. NASM assembles every `src/*.asm`
 8. `ld -lkernel32` links `build\voxelasm.exe`
 
 ## Deterministic testing
@@ -124,7 +151,7 @@ left dig, right place/use, middle-click pick block, wheel cycle non-empty slots,
 The self-test harness lives in `main.asm`: `selftest` renders/reads back pixels;
 `selftest playtest` additionally runs scripted gameplay probes (dig/place, inventory,
 crafting, armour, all mob types, projectiles, weather, day/night, commands, chat
-history, relative teleport, save round-trip) and writes a multi-line report to
+history and cursor editing, hunger/air/damage/respawn rules, relative teleport, save round-trip) and writes a multi-line report to
 `logs\m0.log`: `status=OK` is the AND of every gated probe flag, and the process exit
 code is 0 only then. `grab` photo mode uses the same deterministic frame loop to capture
-single frames for screenshot verification; `tools/shots.ps1` regenerates all 22.
+single frames for screenshot verification; `tools/shots.ps1` refreshes the 27 screenshots (keeping the procedural fallback capture when real textures are installed).

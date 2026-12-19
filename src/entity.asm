@@ -87,7 +87,7 @@ global mob_arrow_tick, mob_arrow_draw, mob_arrow_clear
 global pigLegPhase, randSeed, sheepRandSeed, savedRand  ; M123: probe snapshots
 global chickenRandSeed           ; M136: chicken-only wander stream (runtime only)
 global mob_hit_scan, mob_place_front, mob_count_zombies
-global mob_damage, mob_drop_item, zombie_burn_tick, burnT
+global mob_damage, mob_drop_item, zombie_burn_tick, burnT, burnEvery
 global mobStepUps, mobDetours
 global mobDetour, mobDetourSide
 global mobGroans
@@ -104,12 +104,13 @@ global itemReach2
 global peer_draw
 
 extern add_to_hotbar
-extern pX, pY, pZ, pEyeX, pEyeZ
+extern pX, pY, pZ, pEyeX, pEyeZ, pVY, pOnGround, inWater, pExhaust
 extern tileIndex, tileBase
 extern netPeerX, netPeerY, netPeerZ, netPeerYaw, netPeerLive
 extern dayFactor
 extern mobFreeze
 extern particles_burst_at       ; M92: mob hit/death puff
+extern rainOn                   ; M227: rain extinguishes exposed zombies
 
 %define ITEMS 16
 %define B_WOOL 23                     ; M105: wool block/item id
@@ -1753,7 +1754,10 @@ draw_box:
 ; ---------------------------------------------------------------------------
 zombie_burn_tick:
     push r12
-    sub  rsp, 48
+    push r13
+    push r14
+    push r15
+    sub  rsp, 40
     movss xmm1, [dayFactor]
     comiss xmm1, [burnDay]
     jb   .zbt_night
@@ -1773,7 +1777,53 @@ zombie_burn_tick:
     js   .zbt_out
     lea  rdx, [mobType]
     cmp  dword [rdx + r12*4], 1
+    je   .zbt_burnable
+    cmp  dword [rdx + r12*4], MOB_SKELETON
     jne  .zbt_next
+.zbt_burnable:
+    ; M228: sky exposure - scan the column above the zombie's feet cell for
+    ; any non-air, non-glass block; roofed zombies do not burn.
+    lea  rdx, [mobX]
+    movss xmm0, [rdx + r12*4]
+    cvttss2si r13d, xmm0
+    lea  rdx, [mobZ]
+    movss xmm0, [rdx + r12*4]
+    cvttss2si r14d, xmm0
+    lea  rdx, [mobY]
+    movss xmm0, [rdx + r12*4]
+    cvttss2si r15d, xmm0
+    inc  r15d
+.zbt_sky:
+    cmp  r15d, 64
+    jge  .zbt_exposed
+    mov  ecx, r13d
+    mov  edx, r15d
+    mov  r8d, r14d
+    call world_get_block
+    test eax, eax
+    jz   .zbt_sky_next
+    cmp  eax, 6                    ; leaves are treated as passable for skylight
+    je   .zbt_sky_next
+    cmp  eax, 8                    ; glass lets sunlight through
+    je   .zbt_sky_next
+    jmp  .zbt_blocked
+.zbt_sky_next:
+    inc  r15d
+    jmp  .zbt_sky
+.zbt_exposed:
+    ; M227 (faithful 1.7.10): rain extinguishes burning zombies, now only
+    ; when the zombie is actually exposed to the sky.
+    cmp  dword [rainOn], 0
+    jne  .zbt_next
+    ; M226 (faithful 1.7.10): a zombie standing in water does not burn
+    mov  ecx, r13d
+    mov  r8d, r14d
+    lea  rdx, [mobY]
+    movss xmm0, [rdx + r12*4]
+    cvttss2si edx, xmm0
+    call world_get_block
+    cmp  eax, 7
+    je   .zbt_next
     lea  rdx, [mobHp]
     mov  eax, [rdx + r12*4]
     cmp  eax, 1
@@ -1789,10 +1839,15 @@ zombie_burn_tick:
 .zbt_next:
     dec  r12d
     jmp  .zbt_loop
+.zbt_blocked:
+    jmp  .zbt_next
 .zbt_night:
     mov  dword [burnT], 0
 .zbt_out:
-    add  rsp, 48
+    add  rsp, 40
+    pop  r15
+    pop  r14
+    pop  r13
     pop  r12
     ret
 
@@ -2311,6 +2366,15 @@ mob_damage:
     ; ---- M37: how hard the held thing hits (1 by default, 2 with the pick)
     call tool_punch_power
     mov  ecx, eax
+    ; M216: vanilla-style critical hit: falling attack deals 1.5x (integer:
+    ; d + floor(d/2), so pick 2->3, stone pick 3->4, fist 1->1).
+    cmp  dword [mobCritArmed], 0
+    je   .md_no_crit
+    mov  dword [mobCritArmed], 0
+    mov  eax, ecx
+    shr  eax, 1
+    add  ecx, eax
+.md_no_crit:
     lea  rax, [mobHp]               ; the call may clobber rax
     sub  dword [rax + rbx*4], ecx
     inc  dword [mobHits]
@@ -2470,7 +2534,24 @@ mob_hit_scan:
     mov  ecx, [rsp+8]
     test ecx, ecx
     js   .mh_none
+    ; M216: arm critical only for a real falling melee hit (not on ground,
+    ; not in water, downward velocity pVY<0). mob_damage consumes the flag.
+    mov  dword [mobCritArmed], 0
+    cmp  dword [pOnGround], 0
+    jne  .mh_no_crit
+    cmp  dword [inWater], 0
+    jne  .mh_no_crit
+    xorps xmm0, xmm0
+    movss xmm1, [pVY]
+    comiss xmm1, xmm0
+    jae  .mh_no_crit
+    mov  dword [mobCritArmed], 1
+.mh_no_crit:
     call mob_damage
+    ; M221 (faithful 1.7.10): a landed melee attack adds 0.1 exhaustion
+    movss xmm0, [pExhaust]
+    addss xmm0, [attackExh]
+    movss [pExhaust], xmm0
     mov  eax, 1
     jmp  .mh_out
 .mh_none:
@@ -3570,6 +3651,8 @@ mobMoving   times MAXMOBS dd 0
 mobLegPhase times MAXMOBS dd 0.0
 mobType     times MAXMOBS dd 0      ; 0 pig, 1 zombie, 2 cow (M46), 3 sheep (M105)
 mobHp       times MAXMOBS dd 0      ; punches left; pigs have none
+mobCritArmed dd 0                   ; M216: next mob_damage from falling swing
+attackExh   dd 0.1                  ; M221: exhaustion per landed melee hit
 mobMax      dd MAXMOBS              ; hard cap (M47: night spawner stops here)
 herdMoved   dd 0
 pigType     dd 0

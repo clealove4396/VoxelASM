@@ -43,6 +43,8 @@ global world_gen
 global world_compile
 global world_get_block
 global world_surface_top
+global leaf_decay_around
+global grass_update_around
 global world_set_block
 global world_rebuild
 global worldRebuildCount
@@ -2246,6 +2248,407 @@ world_rebuild_chunk:
     call world_rebuild
 .wrc_out:
     add  rsp, 48
+    pop  rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; grass_update_around - M207 (faithful 1.7.10 grass rules): ECX=x, EDX=y,
+;   R8D=z. Scans the 3x3x3 box around a changed cell:
+;   * grass(3) with a non-transparent solid block directly above (anything
+;     other than air0/leaves6/water7/glass8) turns to dirt(2);
+;   * dirt(2) with air directly above and a grass(3) neighbour horizontally
+;     or directly below turns to grass(3).
+;   Returns EAX=number of changed blocks; rebuilds meshes only if >0.
+; ---------------------------------------------------------------------------
+grass_update_around:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, 56
+    xor  r15d, r15d
+    mov  [rsp+0], ecx               ; centre x
+    mov  [rsp+4], edx               ; centre y
+    mov  [rsp+8], r8d               ; centre z
+    ; ranges clamped
+    sub  ecx, 1
+    jge  .gu_xlo
+    xor  ecx, ecx
+.gu_xlo:
+    mov  [rsp+12], ecx              ; start x
+    mov  eax, [rsp+0]
+    add  eax, 1
+    cmp  eax, WX-1
+    jle  .gu_xhi
+    mov  eax, WX-1
+.gu_xhi:
+    mov  [rsp+16], eax              ; end x
+    mov  edx, [rsp+4]
+    sub  edx, 1
+    jge  .gu_ylo
+    xor  edx, edx
+.gu_ylo:
+    mov  [rsp+20], edx              ; start y
+    mov  eax, [rsp+4]
+    add  eax, 1
+    cmp  eax, SY-1
+    jle  .gu_yhi
+    mov  eax, SY-1
+.gu_yhi:
+    mov  [rsp+24], eax              ; end y
+    mov  r8d, [rsp+8]
+    sub  r8d, 1
+    jge  .gu_zlo
+    xor  r8d, r8d
+.gu_zlo:
+    mov  [rsp+28], r8d              ; start z
+    mov  eax, [rsp+8]
+    add  eax, 1
+    cmp  eax, WZ-1
+    jle  .gu_zhi
+    mov  eax, WZ-1
+.gu_zhi:
+    mov  [rsp+32], eax              ; end z
+    mov  r12d, [rsp+12]
+.gu_x:
+    cmp  r12d, [rsp+16]
+    jg   .gu_done
+    mov  r13d, [rsp+20]
+.gu_y:
+    cmp  r13d, [rsp+24]
+    jg   .gu_next_x
+    mov  r14d, [rsp+28]
+.gu_z:
+    cmp  r14d, [rsp+32]
+    jg   .gu_next_y
+    ; get block at (r12,r13,r14)
+    mov  eax, r13d
+    imul eax, WZ
+    add  eax, r14d
+    imul eax, WX
+    add  eax, r12d
+    lea  rsi, [blocks]
+    movzx ebx, byte [rsi + rax]
+    cmp  ebx, B_GRASS
+    je   .gu_grass
+    cmp  ebx, B_DIRT
+    je   .gu_dirt
+    jmp  .gu_next_z
+.gu_grass:
+    ; above block: out of world counts as air/transparent
+    xor  ebp, ebp
+    mov  edx, r13d
+    inc  edx
+    cmp  edx, SY
+    jge  .gu_next_z                ; top of world: transparent above
+    mov  ecx, edx
+    imul ecx, WZ
+    add  ecx, r14d
+    imul ecx, WX
+    add  ecx, r12d
+    movzx ebp, byte [rsi + rcx]
+    test ebp, ebp
+    jz   .gu_next_z                ; air
+    cmp  ebp, B_LEAVES
+    je   .gu_next_z
+    cmp  ebp, B_WATER
+    je   .gu_next_z
+    cmp  ebp, 8                    ; glass
+    je   .gu_next_z
+    mov  byte [rsi + rax], B_DIRT
+    inc  r15d
+    jmp  .gu_next_z
+.gu_dirt:
+    ; spread only if above is air
+    mov  edx, r13d
+    inc  edx
+    cmp  edx, SY
+    jge  .gu_next_z
+    mov  ecx, edx
+    imul ecx, WZ
+    add  ecx, r14d
+    imul ecx, WX
+    add  ecx, r12d
+    cmp  byte [rsi + rcx], B_AIR
+    jne  .gu_next_z
+    ; neighbour grass: x-1, x+1, z-1, z+1, y-1
+    mov  [rsp+36], eax             ; save dirt index
+    mov  edx, r12d
+    dec  edx
+    cmp  edx, 0
+    jl   .gu_nx1
+    mov  ecx, r13d
+    imul ecx, WZ
+    add  ecx, r14d
+    imul ecx, WX
+    add  ecx, edx
+    cmp  byte [rsi + rcx], B_GRASS
+    je   .gu_spread
+.gu_nx1:
+    mov  edx, r12d
+    inc  edx
+    cmp  edx, WX
+    jge  .gu_nx2
+    mov  ecx, r13d
+    imul ecx, WZ
+    add  ecx, r14d
+    imul ecx, WX
+    add  ecx, edx
+    cmp  byte [rsi + rcx], B_GRASS
+    je   .gu_spread
+.gu_nx2:
+    mov  edx, r14d
+    inc  edx
+    cmp  edx, WZ
+    jge  .gu_nz1
+    mov  ecx, r13d
+    imul ecx, WZ
+    add  ecx, edx
+    imul ecx, WX
+    add  ecx, r12d
+    cmp  byte [rsi + rcx], B_GRASS
+    je   .gu_spread
+.gu_nz1:
+    mov  edx, r14d
+    dec  edx
+    cmp  edx, 0
+    jl   .gu_ny1
+    mov  ecx, r13d
+    imul ecx, WZ
+    add  ecx, edx
+    imul ecx, WX
+    add  ecx, r12d
+    cmp  byte [rsi + rcx], B_GRASS
+    je   .gu_spread
+.gu_ny1:
+    mov  edx, r13d
+    dec  edx
+    cmp  edx, 0
+    jl   .gu_no_neighbour
+    mov  ecx, edx
+    imul ecx, WZ
+    add  ecx, r14d
+    imul ecx, WX
+    add  ecx, r12d
+    cmp  byte [rsi + rcx], B_GRASS
+    je   .gu_spread
+.gu_no_neighbour:
+    jmp  .gu_next_z
+.gu_spread:
+    mov  eax, [rsp+36]
+    mov  byte [rsi + rax], B_GRASS
+    inc  r15d
+.gu_next_z:
+    inc  r14d
+    jmp  .gu_z
+.gu_next_y:
+    inc  r13d
+    jmp  .gu_y
+.gu_next_x:
+    inc  r12d
+    jmp  .gu_x
+.gu_done:
+    test r15d, r15d
+    jz   .gu_out
+    call world_rebuild
+.gu_out:
+    mov  eax, r15d
+    add  rsp, 56
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; leaf_decay_around - M206 (faithful 1.7.10 leaf decay): ECX=x, EDX=y, R8D=z.
+;   Scans the 9x9x9 box around the changed cell for leaf blocks (B_LEAVES=6).
+;   A leaf survives only if some log (B_LOG=5) lies within Manhattan distance
+;   4 (|dx|+|dy|+|dz| <= 4); otherwise it is cleared to air. Natural trees have
+;   all canopy leaves within distance 2 of their trunk, so they stay intact.
+;   Returns EAX = number of leaves removed; rebuilds the meshes only if >0.
+; ---------------------------------------------------------------------------
+leaf_decay_around:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, 88
+    mov  r12d, ecx                  ; changed x
+    mov  r13d, edx                  ; changed y
+    mov  r14d, r8d                  ; changed z
+    xor  r15d, r15d                 ; removed count
+    ; ---- outer box: x/y/z changed-4 .. changed+4 clamped to world
+    mov  eax, r12d
+    sub  eax, 4
+    jge  .ld_xlo_ok
+    xor  eax, eax
+.ld_xlo_ok:
+    mov  [rsp+0], eax               ; ox
+    mov  eax, r12d
+    add  eax, 4
+    cmp  eax, WX-1
+    jle  .ld_xhi_ok
+    mov  eax, WX-1
+.ld_xhi_ok:
+    mov  [rsp+12], eax              ; endX
+    mov  eax, r13d
+    sub  eax, 4
+    jge  .ld_ylo_ok
+    xor  eax, eax
+.ld_ylo_ok:
+    mov  [rsp+16], eax              ; startY (kept for every x)
+    mov  eax, r13d
+    add  eax, 4
+    cmp  eax, SY-1
+    jle  .ld_yhi_ok
+    mov  eax, SY-1
+.ld_yhi_ok:
+    mov  [rsp+20], eax              ; endY
+    mov  eax, r14d
+    sub  eax, 4
+    jge  .ld_zlo_ok
+    xor  eax, eax
+.ld_zlo_ok:
+    mov  [rsp+24], eax              ; startZ
+    mov  eax, r14d
+    add  eax, 4
+    cmp  eax, WZ-1
+    jle  .ld_zhi_ok
+    mov  eax, WZ-1
+.ld_zhi_ok:
+    mov  [rsp+28], eax              ; endZ
+.ld_ox:
+    mov  eax, [rsp+0]
+    cmp  eax, [rsp+12]
+    jg   .ld_done
+    mov  eax, [rsp+16]
+    mov  [rsp+4], eax               ; oy
+.ld_oy:
+    mov  eax, [rsp+4]
+    cmp  eax, [rsp+20]
+    jg   .ld_next_x
+    mov  eax, [rsp+24]
+    mov  [rsp+8], eax               ; oz
+.ld_oz:
+    mov  eax, [rsp+8]
+    cmp  eax, [rsp+28]
+    jg   .ld_next_y
+    ; check block at (ox,oy,oz) == leaves
+    mov  eax, [rsp+4]
+    imul eax, WZ
+    add  eax, [rsp+8]
+    imul eax, WX
+    add  eax, [rsp+0]
+    lea  rsi, [blocks]
+    cmp  byte [rsi + rax], B_LEAVES
+    jne  .ld_next_z
+    ; ---- search logs within Manhattan distance 4 of this leaf
+    mov  dword [rsp+36], -4         ; dy
+.ld_dy:
+    cmp  dword [rsp+36], 4
+    jg   .ld_remove
+    mov  eax, [rsp+36]
+    cdq
+    xor  eax, edx
+    sub  eax, edx
+    mov  [rsp+60], eax              ; |dy|
+    mov  dword [rsp+40], -4         ; dz
+.ld_dz:
+    cmp  dword [rsp+40], 4
+    jg   .ld_next_dy
+    mov  eax, [rsp+40]
+    cdq
+    xor  eax, edx
+    sub  eax, edx                   ; |dz|
+    mov  [rsp+64], eax
+    add  eax, [rsp+60]
+    cmp  eax, 4
+    jg   .ld_next_dz
+    mov  dword [rsp+44], -4         ; dx
+.ld_dx:
+    cmp  dword [rsp+44], 4
+    jg   .ld_next_dz
+    mov  eax, [rsp+44]
+    cdq
+    xor  eax, edx
+    sub  eax, edx                   ; |dx|
+    add  eax, [rsp+64]
+    add  eax, [rsp+60]
+    cmp  eax, 4
+    jg   .ld_next_dx
+    ; candidate log coordinates with bounds check
+    mov  eax, [rsp+0]
+    add  eax, [rsp+44]
+    cmp  eax, 0
+    jl   .ld_next_dx
+    cmp  eax, WX-1
+    jg   .ld_next_dx
+    mov  ecx, [rsp+4]
+    add  ecx, [rsp+36]
+    cmp  ecx, 0
+    jl   .ld_next_dx
+    cmp  ecx, SY-1
+    jg   .ld_next_dx
+    mov  edx, [rsp+8]
+    add  edx, [rsp+40]
+    cmp  edx, 0
+    jl   .ld_next_dx
+    cmp  edx, WZ-1
+    jg   .ld_next_dx
+    imul ecx, WZ
+    add  ecx, edx
+    imul ecx, WX
+    add  ecx, eax
+    lea  rsi, [blocks]
+    cmp  byte [rsi + rcx], B_LOG
+    je   .ld_keep
+.ld_next_dx:
+    inc  dword [rsp+44]
+    jmp  .ld_dx
+.ld_next_dz:
+    inc  dword [rsp+40]
+    jmp  .ld_dz
+.ld_next_dy:
+    inc  dword [rsp+36]
+    jmp  .ld_dy
+.ld_remove:
+    mov  eax, [rsp+4]
+    imul eax, WZ
+    add  eax, [rsp+8]
+    imul eax, WX
+    add  eax, [rsp+0]
+    lea  rsi, [blocks]
+    mov  byte [rsi + rax], B_AIR
+    inc  r15d
+.ld_keep:
+.ld_next_z:
+    inc  dword [rsp+8]
+    jmp  .ld_oz
+.ld_next_y:
+    inc  dword [rsp+4]
+    jmp  .ld_oy
+.ld_next_x:
+    inc  dword [rsp+0]
+    jmp  .ld_ox
+.ld_done:
+    test r15d, r15d
+    jz   .ld_out
+    call world_rebuild
+.ld_out:
+    mov  eax, r15d
+    add  rsp, 88
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
     pop  rbx
     ret
 

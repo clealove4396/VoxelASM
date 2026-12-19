@@ -1,10 +1,11 @@
-# shots.ps1 - regenerate the screenshots in docs/screenshots/ from a built exe.
+# shots.ps1 - regenerate the 27 screenshots in docs/screenshots/ from a built exe.
 #
 # Requires build\voxelasm.exe (run ..\build.ps1 first).
 # With no Minecraft textures in assets/blocks this produces procedural-atlas shots;
 # if you own a 1.7.10 client jar, run tools\unpack_blocks.py and rebuild first for the
 # textured versions. `docs/screenshots/18-procedural-atlas.png` is the intended
-# no-texture shot - the rest look best with real textures.
+# no-texture shot - the rest look best with real textures. When real textures are installed,
+# this script skips 18-procedural-atlas.png so the committed procedural demonstration is preserved.
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -39,8 +40,18 @@ $shots = @(
     @('19-creeper',                  @('grab','stock','creeper')),
     @('20-skeleton',                 @('grab','stock','skeleton')),
     @('21-spider',                   @('grab','stock','spider')),
-    @('22-chicken',                  @('grab','stock','chicken'))
+    @('22-chicken',                  @('grab','stock','chicken')),
+    @('23-breath-bubbles',           @('grab','stock','breathfull')),
+    @('24-breath-running-out',       @('grab','stock','breath')),
+    @('25-hunger-bar',               @('grab','stock','hungry')),
+    @('26-half-heart',               @('grab','stock','half')),
+    @('27-half-hunger-pip',          @('grab','stock','foodhalf'))
 )
+
+# 18 is the no-texture fallback proof. Keep the procedural capture when real textures are installed.
+if (Test-Path (Join-Path $root 'assets\blocks\grass_top.png')) {
+    $shots = @($shots | Where-Object { $_[0] -ne '18-procedural-atlas' })
+}
 
 foreach ($shot in $shots) {
     $name = $shot[0]

@@ -4,9 +4,9 @@
 
 **A Minecraft 1.7.10-style voxel sandbox, rewritten from scratch in pure x86-64 assembly.**
 
-Windows x64 · no CRT · no game engine · one ~357 KB executable.
+Windows x64 · no CRT · no game engine · one ~451 KB executable.
 
-**v0.1.1** — feature update (2026-12-18) · [Changelog](CHANGELOG.md)
+**v0.1.2** — survival mechanics and command update (2026-12-19) · [Changelog](CHANGELOG.md)
 
 ![Daytime over the treetops](docs/screenshots/01-sun-clouds-treetops.png)
 
@@ -18,10 +18,10 @@ Rust rewrites are great, by the way. This one is just for fun.
 
 ## What's inside
 
-- About **43,000 lines of x86-64 assembly** (43,064 lines, including a generated ~1,170-line Win32 / OpenGL / winmm / winsock import table).
+- About **50,000 lines of x86-64 assembly** (50,361 lines, including a generated ~1,170-line Win32 / OpenGL / winmm / winsock import table).
 - No C/C++ runtime and no third-party libraries: Win32 / GDI, OpenGL 1.1, winmm and winsock are all resolved at startup with `LoadLibraryA` + `GetProcAddress`; the executable links against `kernel32` only.
 - World **80 × 64 × 80**, meshed in 16×16 chunks; a 1280×720 window (1264×681 client area, the size of the screenshots).
-- `build\voxelasm.exe` is about **357 KB** (365,925 bytes); assets, logs and saves all use relative paths, so the project builds and runs from any checkout directory.
+- `build\voxelasm.exe` is about **451 KB** (462,043 bytes); assets, logs and saves all use relative paths, so the project builds and runs from any checkout directory.
 - Everything on screen — terrain meshes, sky, clouds, rain and snow, particles, mobs, arrows, HUD and the bitmap font — is generated or drawn directly by assembly code. Sound effects are synthesised at build time by `tools/make_sfx.ps1`.
 
 ## Features
@@ -32,17 +32,20 @@ Rust rewrites are great, by the way. This one is just for fun.
 - Sky: day/night gradient, a blocky sun, a blocky moon, stars; horizontal cloud layers drift over time and turn greyer and thicker in rain or snow.
 - Weather: rain streaks, ground splashes, thunderstorms and lightning; snowflakes and settled snow specks; overcast dimming, with rain and snow fading in and out at the edges of a weather window.
 - Particles: 10 debris cubes per broken block, plus puffs from mob hits/deaths and arrow hits; they fall under gravity, shrink over time and take on block or mob colours.
-- HUD: hotbar, health bar, inventory and crafting panel, armour icons, chat scrollback, floating toasts, F3 debug overlay.
+- HUD: hotbar, health bar with half-heart support, always-visible hunger bar with half-pip support, oxygen bubbles shown only while the eyes are actually underwater, inventory and crafting panel, armour icons, chat scrollback, floating toasts and the F3 debug overlay.
 
 ### World and gameplay
 
 - Procedural terrain: hills, ponds, beaches, oak trees; **16 block types** (grass, dirt, stone, sand, log, leaves, water, glass, planks, cobblestone, workbench, stone bricks, sandstone, mossy cobblestone, chiselled sandstone, wool).
-- Digging and placing with block hardness, tool durability, what-can-and-cannot-be-mined rules, item drops and pickup. Block and mob drops can be picked up immediately.
-- 6-slot hotbar. Press `E` for the inventory panel: a 4×4 block picker lists the 16 blocks (stocked blocks get icons; clicking one selects its hotbar slot), and below it are 12 crafting recipes in a 3-column × 4-row grid (only the stone pick needs a nearby workbench). Leather can repair a leather tunic on right-click.
-- Food and health: apples and porkchops heal, natural regeneration, fall damage, death and respawn; armour reduces damage and loses armour points as it does.
-- **Eight mob types**: pigs, cows, sheep, zombies, creepers, skeletons, spiders and chickens. Pigs, cows and sheep wander, flee when hit and drop porkchops, leather and wool respectively; zombies hunt, bite and burn in daylight; creepers approach, light a 1.5-second fuse and explode; skeletons fire arrows; spiders lunge and bite in melee; chickens are passive, also spawn naturally during the day (up to four chickens in total) and drop nothing. The mob table holds at most 16 mobs.
-- **Movement and inventory quality of life**: Ctrl+W sprints (1.3×); Shift sneaks (0.3×, cannot jump, and stops you walking off a ledge); keys `1`–`6` select hotbar slots directly; the mouse wheel cycles through non-empty slots; middle-click switches to the hotbar slot holding the aimed block, if you have it; `Q` drops one item and `Shift+Q` drops the whole stack (only as many as fit when the drop pool is full), with a ~40-tick pickup delay.
-- Saving: binary save with atomic write (temp file → rename), `.bak` backup, and a loader that also accepts the older MCASM3–7 layouts. Single-player, playtest and server saves are kept separate.
+- Blocks react to their surroundings: leaves decay when no supporting log is within four blocks (Manhattan distance), grass spreads to adjacent dirt and turns back to dirt when covered by an opaque block. Grass drops dirt, glass drops nothing and leaves never drop themselves.
+- Digging and placing with block hardness, tool durability and material rules. Mining is slower with the eyes underwater and slower still while airborne when the penalties stack; this is separate from the tool-speed multiplier. Item drops and mob drops can be picked up; the drop pool is shared and bounded.
+- 6-slot hotbar. Press `E` for the inventory/crafting panel: a 4×4 block picker lists the 16 blocks (stocked blocks get icons), and below it are 12 crafting recipes in a 3-column × 4-row grid. Stone and wooden pickaxes and the leather tunic need a nearby workbench; sticks give 4 per craft, stone bricks use stone, and a leather tunic needs 8 leather. Leather can repair a leather tunic on right-click.
+- **Hunger, saturation and exhaustion**: 20 food points with a saturating second layer. Eating apples or porkchops restores food/saturation; it does not heal instantly, and a full hunger bar refuses food. Sprinting needs more than 6 food. Natural regeneration is slow at high food and faster when saturated; at zero food, starvation hurts until health reaches 1. Movement, jumps, sprint-jumps, attacks, taking damage, breaking blocks and healing consume exhaustion. The HUD shows odd food values with a half pip and odd health with a half heart.
+- **Damage and armour**: leather armour reduces ordinary melee/projectile/explosion damage and loses durability when it absorbs a hit. Drowning, suffocation, starvation and fall damage bypass armour. Fall damage ignores the first 3 blocks and rounds a partial remaining block up. Falling attacks can land critical hits for 1.5× damage. Sprint-jumps cost more exhaustion than ordinary jumps.
+- **Air and suffocation**: the breath meter drains while the eyes are underwater, refills on surfacing, and drowning deals 2 damage; standing with the head inside an opaque solid block suffocates, while water, glass and other non-solid blocks are safe. The bubble HUD follows actual submersion, including full-air bubbles.
+- **Eight mob types**: pigs, cows, sheep, zombies, creepers, skeletons, spiders and chickens. Pigs, cows and sheep wander, flee when hit and drop porkchops, leather and wool; creepers approach, light a 1.5-second fuse and explode; skeletons fire arrows; spiders lunge and bite in melee; chickens are passive, also spawn naturally during the day (up to four in total) and drop nothing. The mob table holds at most 16 mobs. Zombies and skeletons burn in daylight only when they can see the sky; water, rain and opaque cover protect them, while glass and leaves do not.
+- **Movement and inventory quality of life**: Ctrl+W sprints (1.3×, food permitting) and Shift sneaks (0.3×, cannot jump, and stops you walking off a ledge). Number keys `1`–`6` select hotbar slots; the wheel cycles non-empty slots; middle-click selects the hotbar slot holding the aimed block; `Q` drops one item and `Shift+Q` drops the whole stack (only what fits if the drop pool is full), with a pickup delay. Tunic repair, item pickup and hotbar selection work consistently across mouse and keyboard.
+- Saving: binary save with atomic write (temp file → rename), `.bak` backup, and a loader that also accepts the older MCASM3–7 layouts. The current magic remains `MCASM8`; single-player, playtest and server saves stay separate. The hunger, air and combat changes in v0.1.2 do not add on-disk fields.
 
 ### Multiplayer (experimental)
 
@@ -57,21 +60,21 @@ Rust rewrites are great, by the way. This one is just for fun.
 
 ### Chat and commands
 
-- `T` opens chat, which doubles as the debug console: `/help`, `/give`, `/tp`, `/time`, `/craft`, `/summon`, `/weather`, `/fill`, `/heal`, `/clear`.
-- Numeric arguments must be complete non-negative decimal integers (leading and trailing spaces allowed, nothing after them); invalid input changes no game state. Prefix forms without a space — such as `/time50`, `/give9 7` and `/craft3` — are still accepted; `/summon`, `/weather` and `/fill` require a space after the command name.
-- `Up`/`Down` recalls the last 8 submitted inputs and preserves and restores the draft being typed.
+- `T` opens chat, which doubles as the debug console. The input line supports a real editing cursor: `Left`/`Right`, `Home`/`End`, `Delete` and insertion in the middle of a line, alongside `Backspace` and `Enter`. `Up`/`Down` recalls the last 8 submitted inputs and preserves/restores the draft.
+- Commands: `/help`, `/give`, `/tp`, `/time`, `/craft`, `/summon`, `/weather`, `/fill`, `/heal`, `/clear`.
+- Numeric arguments must be complete non-negative decimal integers (leading/trailing spaces allowed). Invalid input changes no state. Prefix forms without a space — such as `/time50`, `/give9 7` and `/craft3` — still work; `/summon`, `/weather` and `/fill` require a space after the command name. Names are case-insensitive unless stated otherwise.
 
 | Command | Action |
 |---|---|
 | `/help` | print the two-line command overview |
-| `/give <item 1..23> <count>` | add real blocks, items or tools to the hotbar (count 1–384; rejected as a whole if they do not fit) |
+| `/give <item 1..23 or name> <count>` | add real blocks, items or tools to the hotbar (count 1–384; rejected as a whole if they do not fit). Accepts common display/short names, plural and compound aliases (for example `apple`, `apples`, `porkchop`, `stone_brick`, `leather chestplate`, `wooden_pickaxe`), `_`/`-` separators and an optional `minecraft:` prefix. |
 | `/tp <x> <y> <z>` | teleport to a block cell (x/z at the cell centre, y at the feet cell); each axis takes a non-negative absolute integer or a relative `~`, `~N`, `~-N` based on the current cell, mixed freely; results clamp to the map bounds |
-| `/time <0..100 or name>` | set the time of day: numeric `0` = midnight, `50` = noon, `100` = midnight again; case-insensitive names: `day`/`noon` = `50`, `dusk` = `75`, `night`/`midnight` = `0` or `100`, `dawn` = `25` |
-| `/craft <number or name>` | craft recipe 0–11 or by output name (case-insensitive, spaces allowed); no argument prints the recipe list |
-| `/summon <mob>` | spawn one `pig`/`zombie`/`cow`/`sheep`/`creeper`/`skeleton`/`spider`/`chicken` in front of the player |
-| `/weather <clear/rain/snow>` | force clear, rainy or snowy weather |
+| `/time <0..100 or name>` | set the time of day. Clock mapping: `0` = midnight, `50` = noon, `100` = midnight again. Names: `day`/`noon`/`midday`/`noontime` → 50; `dusk`/`sunset`/`sundown`/`evening`/`twilight`/`evenfall`/`eventide` → 75; `night`/`midnight`/`nightfall` → 0/100; `dawn`/`sunup`/`sunrise`/`morning`/`daybreak`/`dawning` → 25. `/time freeze` stops the daylight clock; `/time resume` restarts it at the normal rate. While frozen, time-setting commands still change the displayed time but do not unfreeze it. |
+| `/craft <number or name>` | craft recipe 0–11 or by output name; no argument prints the recipe list. Names are case-insensitive, accept spaces, `_`/`-` separators and an optional `minecraft:` prefix, and have short aliases (such as `plank`, `stick`, `brick`, `wooden_pickaxe`, `armor`, `leather_chestplate`). |
+| `/summon <mob>` | spawn one `pig`/`zombie`/`cow`/`sheep`/`creeper`/`skeleton`/`spider`/`chicken` in front of the player. Case-insensitive; plural names and an optional `minecraft:` prefix are accepted. |
+| `/weather <clear\|rain\|snow> [seconds]` | force the weather. Without a duration the override is permanent. With an integer duration 1–3600 it expires after that many seconds and returns to natural weather. Natural-weather aliases `natural`/`auto`/`off`/`none` clear the override and reject a duration. `sunny`/`rainy`/`snowy` are aliases for clear/rain/snow, `storm` for rain and `hail` for snow. |
 | `/fill <x1> <y1> <z1> <x2> <y2> <z2> <id> [replaceId]` | fill a box with block `id` (at most 512 cells); optional `replaceId` (0 = only air) limits which blocks are replaced; coordinates must be in the map, and ids must be real blocks (1–15, 23) |
-| `/heal` | restore health to 20 and reset the natural-regeneration timer; takes no arguments |
+| `/heal` | restore health to 20, reset the natural-regeneration timer and clear fractional heal progress; takes no arguments |
 | `/clear` | empty all 6 hotbar slots; takes no arguments |
 
 ### Controls
@@ -79,7 +82,7 @@ Rust rewrites are great, by the way. This one is just for fun.
 | Input | Action |
 |---|---|
 | `W A S D` | move |
-| `Ctrl` + `W` | sprint (1.3×) |
+| `Ctrl` + `W` | sprint (1.3×; requires food above 6) |
 | `Shift` | sneak (0.3×; `Space` cannot jump; stops you walking off a ledge) |
 | `Space` | jump |
 | Mouse | look |
@@ -90,14 +93,14 @@ Rust rewrites are great, by the way. This one is just for fun.
 | `1`–`6` | select a hotbar slot directly |
 | `Q` / `Shift+Q` | drop one item / drop the whole stack |
 | `E` | inventory and crafting panel |
-| `T` | chat; `Up`/`Down` browse recent input |
+| `T` | chat; `Left`/`Right`/`Home`/`End`/`Delete` edit, `Up`/`Down` browse recent input |
 | `ESC` | pause menu (`CONTINUE` / `QUIT` — quitting saves) |
 | `M` | toggle mute |
 | `F3` | debug overlay |
 
 ## Screenshots
 
-The screenshots on this page (01–17 and 19–22) are real gameplay frames captured by the built-in `grab` mode at 1264×681 (the client area). Except for screenshot 18, the block textures come from a separately installed Minecraft 1.7.10 client — they are **not** distributed with this repository; see [NOTICE](NOTICE.md) and the legal notes below.
+The screenshots on this page with real textures (01–17 and 19–27) are real gameplay frames captured by the built-in `grab` mode at 1264×681 (the client area). Their block textures come from a separately installed Minecraft 1.7.10 client — they are **not** distributed with this repository; see [NOTICE](NOTICE.md) and the legal notes below. Screenshot 18 is a real capture of the built-in procedural-atlas fallback when no Minecraft textures are installed.
 
 | | |
 |---|---|
@@ -111,12 +114,17 @@ The screenshots on this page (01–17 and 19–22) are real gameplay frames capt
 | ![F3 debug overlay](docs/screenshots/16-debug-overlay.png) | ![Recipe list in chat](docs/screenshots/17-recipe-list-chat.png) |
 | ![Creeper](docs/screenshots/19-creeper.png) | ![Skeleton](docs/screenshots/20-skeleton.png) |
 | ![Spider](docs/screenshots/21-spider.png) | ![Chicken](docs/screenshots/22-chicken.png) |
+| ![Full oxygen bubbles](docs/screenshots/23-breath-bubbles.png) | ![Oxygen running low](docs/screenshots/24-breath-running-out.png) |
+| ![Hunger bar](docs/screenshots/25-hunger-bar.png) | ![Half heart](docs/screenshots/26-half-heart.png) |
+| ![Half hunger pip](docs/screenshots/27-half-hunger-pip.png) | ![Procedural-atlas fallback](docs/screenshots/18-procedural-atlas.png) |
 
-Screenshot 18, [`18-procedural-atlas.png`](docs/screenshots/18-procedural-atlas.png), shows the procedural atlas used when no Minecraft textures are available and contains no Mojang assets. All 22 screenshots are in [`docs/screenshots/`](docs/screenshots/).
+All 27 screenshots are in [`docs/screenshots/`](docs/screenshots/). The atlas-fallback image contains no Mojang assets; the textured images are demonstration captures only and are excluded from the MIT license.
 
 ## How to play
 
-You start empty-handed on a procedurally generated island. Punch a tree to collect logs, craft them into planks (`/craft 0` or the crafting panel), craft sticks, place a workbench, then craft a stone pick and start mining. Night brings zombies, creepers, skeletons and spiders; build a shelter before dark. Killing sheep gives wool. Press `E` for the inventory/crafting panel; every recipe button shows its output.
+You start empty-handed on a procedurally generated island. Punch a tree to collect logs, craft them into planks (`/craft 0` or the crafting panel), craft sticks, place a workbench, then craft a wooden pickaxe (or mine stone with it and craft a stone pick); both pickaxes and the leather tunic need a nearby workbench. Night brings zombies, creepers, skeletons and spiders; build a shelter before dark. Killing sheep gives wool. Press `E` for the inventory/crafting panel; every recipe button shows its output.
+
+Watch the food bar: sprinting, jumping, fighting and healing use it up, while apples and porkchops restore it. When your eyes go underwater a bubble bar appears; come up for air before it empties. A roof protects you from rain and from burning mobs outside, and also blocks sunlight for farms and leaf-dependent trees.
 
 ## Build
 
@@ -134,7 +142,7 @@ $env:VOXELASM_MINGW = 'C:\mingw64'
 .\build.ps1
 ```
 
-Output: `build\voxelasm.exe` (365,925 bytes).
+Output: `build\voxelasm.exe` (462,043 bytes).
 
 `build.ps1` runs, in order: text-encoding check → bake the texture atlas → paint item icons → synthesise missing or broken sound effects → generate the import table → 57 static table-size checks → assemble `src/*.asm` with NASM → link with `ld -lkernel32`.
 
@@ -155,22 +163,26 @@ python tools\unpack_blocks.py      # extracts 11 block textures
 .\build\voxelasm.exe selftest playtest       # adds the scripted gameplay/save/command checks
 .\build\voxelasm.exe grab                    # render 120 frames, write one real frame to logs\grab.rgba
 .\build\voxelasm.exe grab stock sun          # noon sun + clouds
-.\build\voxelasm.exe grab stock nomobs nohud sun   # same, without mobs or HUD (README hero shot)
+.\build\voxelasm.exe grab stock breathfull   # full-air oxygen bubbles
+.\build\voxelasm.exe grab stock breath       # oxygen bubbles running low
+.\build\voxelasm.exe grab stock hungry       # partially depleted hunger bar
+.\build\voxelasm.exe grab stock half         # half a heart
+.\build\voxelasm.exe grab stock foodhalf     # half a hunger pip
 .\build\voxelasm.exe grab stock creeper      # creeper close-up
 .\build\voxelasm.exe grab stock skeleton     # skeleton close-up
 .\build\voxelasm.exe grab stock spider       # spider close-up
 .\build\voxelasm.exe grab stock chicken      # chicken close-up
 ```
 
-`selftest`/`selftest playtest` are GUI-subsystem programs, so they print nothing to the console: read `logs\m0.log` (`status=OK|FAIL`, one field per check) and the exit code (0 = all gated checks passed). The playtest covers meshes, digging and placing, inventory, crafting, mobs and projectiles, weather, day/night, commands, chat history and saves.
+`selftest`/`selftest playtest` are GUI-subsystem programs, so they print nothing to the console: read `logs\m0.log` (`status=OK|FAIL`, one field per check) and the exit code (0 = all gated checks passed). The playtest covers meshes, digging and placing, inventory, crafting, mobs and projectiles, weather, day/night, commands, chat history and editing, hunger/health/air/death/respawn mechanics and saves.
 
-Regenerate all 22 screenshots:
+Regenerate all 27 screenshots:
 
 ```powershell
 powershell -File tools\shots.ps1      # needs build\voxelasm.exe
 ```
 
-Without real textures, `shots.ps1` overwrites all 22 with the procedural-atlas versions; with them, it regenerates the textured versions.
+With real textures, `shots.ps1` refreshes the 26 textured captures and keeps `18-procedural-atlas.png` untouched. To regenerate the procedural fallback capture, build once without `assets\blocks` and run `grab hills`, then rebuild with your textures.
 
 Convert a single RGBA dump:
 
@@ -185,8 +197,8 @@ src/
   main.asm        main loop, window/input/GL dispatch, HUD and text, chat commands,
                   photo mode and selftest probes
   world.asm       block table, world array, chunk meshing, raycast/place, terrain
-                  generation, save format
-  player.asm      player movement/collision/camera, health, inventory
+                  generation, block updates, save format
+  player.asm      player movement/collision/camera, health, hunger, air, inventory
   entity.asm      mob AI and drawing, dropped items, damage, save section
   sky.asm         sky gradient, sun/moon/stars, clouds
   rain.asm        rain, thunderstorms, lightning
@@ -206,7 +218,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module responsibilities, 
 ## Assets and legal notes
 
 - This repository contains **no Minecraft / Mojang asset files** — no client jar, no textures, no sound files, no fonts. Sound effects are synthesised by a script; the font is a bitmap table generated by code.
-- Except for `18-procedural-atlas.png` (the procedural fallback), the screenshots in `docs/screenshots/` are in-game captures made with block textures from a separately installed Minecraft 1.7.10 client. Those textures belong to Mojang; the relevant screenshots are included for demonstration only and are **not** covered by the MIT license. They must not be reused as texture assets. See [NOTICE](NOTICE.md).
+- Screenshot 18 is a capture of the built-in procedural fallback and contains no Mojang assets. The other screenshots in `docs/screenshots/` are in-game captures made with block textures from a separately installed Minecraft 1.7.10 client. Those textures belong to Mojang; the textured screenshots are included for demonstration only and are **not** covered by the MIT license. They must not be reused as texture assets. See [NOTICE](NOTICE.md).
 - Without any Minecraft assets, the game uses the procedural atlas and still builds and runs normally.
 - This is an unofficial fan project, not affiliated with Mojang Studios or Microsoft. Minecraft is a trademark of Mojang Studios.
 

@@ -12,18 +12,21 @@ textures, no sound files and no Minecraft fonts are distributed here.
 
 ## Screenshots
 
-`docs/screenshots/*.png` are in-game captures made using block textures from a separately
-installed Minecraft 1.7.10 client. Those textures are the property of Mojang
-Studios. The screenshots are included **for demonstration only**:
+`docs/screenshots/18-procedural-atlas.png` is a real capture of the built-in procedural
+fallback and contains no Mojang assets. The other 26 files in `docs/screenshots/*.png`
+are in-game captures made using block textures from a separately installed Minecraft
+1.7.10 client. Those textures are the property of Mojang Studios. The textured
+screenshots are included **for demonstration only**:
 
 - they are **not** licensed under the repository's MIT license;
 - they must not be reused as texture or art assets;
 - they are not evidence that this repository contains Minecraft assets.
 
-To reproduce the screenshots with the familiar textures you must own a Minecraft 1.7.10
-client and run `python tools/unpack_blocks.py` against your own copy
-(`assets/client-1.7.10.jar`), then rebuild. Without that, `tools/shots.ps1` produces
-procedural-atlas versions instead.
+To reproduce the textured screenshots you must own a Minecraft 1.7.10 client and run
+`python tools/unpack_blocks.py` against your own copy (`assets/client-1.7.10.jar`),
+then rebuild and run `tools/shots.ps1`. That script preserves the committed procedural
+fallback capture when real textures are installed. Without real textures, the game and
+`tools/shots.ps1` use procedural-atlas versions instead.
 
 ## Trademarks
 

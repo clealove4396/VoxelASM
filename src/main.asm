@@ -86,9 +86,11 @@ bits 64
 ; ============================================================================
 section .text
 global _start
+global pFood, pExhaust, eyeWet, pBreath, breathAcc, pSat, regenHealAcc, suffAcc
 global toast_show
 global WndProc
 global weatherForce
+global weatherForceT
 
 extern imports_init
 extern p_GetModuleHandleA, p_GetCommandLineA, p_ExitProcess, p_Sleep
@@ -117,7 +119,7 @@ extern netPeerX, netPeerY, netPeerZ
 extern p_GetLastError
 extern p_GetCursorPos, p_SetCursorPos, p_ClientToScreen, p_GetClientRect, p_GetForegroundWindow
 extern p_LoadLibraryA, p_GetProcAddress
-extern world_gen, world_compile, world_get_block, world_set_block, world_rebuild, worldRebuildCount
+extern world_gen, world_compile, world_get_block, world_set_block, world_rebuild, worldRebuildCount, leaf_decay_around, grass_update_around
 extern rain_tick, rain_draw, rainOn, rainT, rainFade, lightning, rainFreeze
 extern szBrokenMsg
 extern snow_tick, snow_draw, snowOn, snowT, snowFade
@@ -131,7 +133,7 @@ extern saveMode, saveAtomic, saveBakOk, loadFromBak, save_pick, save_wreck
 extern itemReach2
 extern litFaces, shadowFaces, transQuads, curAlpha, leafQuads, dbgLeafTile
 extern player_reset, player_tick, ray_hit, player_set_dt, sinf, cosf, floorf
-extern player_hurt
+extern player_hurt, player_hurt_env
 extern pig_init, pig_tick, pig_draw, pigX, pigY, pigZ, pigMoved
 extern mobCount, mobX, mobY, mobZ, mobYaw, mobType, itemT, item_spawn
 extern itemX, itemY, itemZ, itemVY, itemRot, itemLife, itemDelay, item_spawn_delay
@@ -149,7 +151,7 @@ extern pigLegPhase, randSeed, sheepRandSeed, savedRand  ; M123: probe snapshots
 extern chickenRandSeed           ; M136: chicken-only wander stream
 extern mobHits, mobKilled, mobHurt, mob_count_zombies, zombieTicks
 extern mob_damage, mob_drop_item
-extern zombie_burn_tick, burnT
+extern zombie_burn_tick, burnT, burnEvery
 extern mob_hit_scan, mob_place_front
 extern pigType, pigTimer, pigMoving, pigHp, pigYaw, mob_load, mob_store, curMobIdx
 extern pig_tick_one
@@ -163,7 +165,7 @@ extern item_spawn, item_tick, item_draw, itemPicked, itemSpawned
 extern particles_burst, particles_tick, particles_draw  ; M90 block-break debris
 extern pArr, partNext, pSpd     ; M107: wool_probe snapshots/restores particle state
 extern peer_draw
-extern pX, pY, pZ, pVX, pVY, pVZ, pYaw, pPitch, pEyeX, pEyeY, pEyeZ, pOnGround
+extern pX, pY, pZ, pVX, pVY, pVZ, pYaw, pPitch, pEyeX, pEyeY, pEyeZ, pOnGround, pSprinting, eyeH
 extern pFallStart, inWater, deltaT, gravityDt
 extern pHealth, pDeaths
 extern world_chunks
@@ -1232,6 +1234,91 @@ _start:
     mov  ecx, 20
     call set_sel_block
 .no_armor_arg:
+    ; M209 "breath": low air so the screenshot shows oxygen bubbles above health
+    lea  rcx, [szBreathArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_breath_arg
+    mov  dword [pBreath], 20
+    mov  dword [breathHold], 1
+    movss xmm0, [pX]
+    cvttss2si ecx, xmm0
+    movss xmm0, [pY]
+    addss xmm0, [one62]
+    cvttss2si edx, xmm0
+    movss xmm0, [pZ]
+    cvttss2si r8d, xmm0
+    mov  r9d, 7
+    call world_set_block
+.no_breath_arg:
+    lea  rcx, [szBreathZeroArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_breathzero_arg
+    mov  dword [pBreath], 0
+    mov  dword [breathHold], 1
+    movss xmm0, [pX]
+    cvttss2si ecx, xmm0
+    movss xmm0, [pY]
+    addss xmm0, [one62]
+    cvttss2si edx, xmm0
+    movss xmm0, [pZ]
+    cvttss2si r8d, xmm0
+    mov  r9d, 7
+    call world_set_block
+.no_breathzero_arg:
+    ; M248 "breathdry": low air on dry land -> no bubble bar (eyeWet==0)
+    lea  rcx, [szBreathDryArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_breathdry_arg
+    mov  dword [pBreath], 20
+    mov  dword [breathHold], 1
+.no_breathdry_arg:
+    ; M239/M240 "breathfull": full air=300 with the eye cell set to water7 so
+    ; eyeWet becomes 1 and the vanilla full 10-bubble air bar is visible;
+    ; breathHold keeps air frozen at 300.
+    lea  rcx, [szBreathFullArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_breathfull_arg
+    mov  dword [pBreath], 300
+    mov  dword [breathHold], 1
+    movss xmm0, [pX]
+    cvttss2si ecx, xmm0
+    movss xmm0, [pY]
+    addss xmm0, [one62]
+    cvttss2si edx, xmm0
+    movss xmm0, [pZ]
+    cvttss2si r8d, xmm0
+    mov  r9d, 7
+    call world_set_block
+.no_breathfull_arg:
+    lea  rcx, [szHungryArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_hungry_arg
+    mov  dword [pFood], 12
+    mov  dword [pSat], 0
+    mov  dword [foodHold], 1
+.no_hungry_arg:
+    lea  rcx, [szHalfArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_half_arg
+    mov  dword [pHealth], 19
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0             ; slow regen 4s > 2s grab, stays 19 hp
+.no_half_arg:
+    ; M242 "foodhalf": odd food=19 -> nine full hunger pips + half of the 10th
+    lea  rcx, [szFoodHalfArg]
+    call cmd_has
+    test eax, eax
+    jz   .no_foodhalf_arg
+    mov  dword [pFood], 19
+    mov  dword [pSat], 0
+    mov  dword [foodHold], 1
+.no_foodhalf_arg:
     mov  ecx, 20                    ; M52: select the first carried item (was stone 1,
     call set_sel_block              ; which the M51 stock no longer carries -> "AIR")
     ; ---- M70 "eat": select the stock apples, drop health to 10 and eat one, so
@@ -1248,35 +1335,41 @@ _start:
     test eax, eax
     jz   .no_eat_arg
     mov  dword [pHealth], 10
+    mov  dword [pFood], 10          ; M223: hungry so apple is eaten (no instant heal)
+    mov  dword [pSat], 0
     mov  ecx, 19
     call set_sel_block
     call eat_selected
 .no_eat_arg:
-    ; ---- M76 "craft": top the stock leather up to 4 and craft the leather
-    ;      tunic (recipe 9: 4 leather -> tunic), so the CRAFTED <NAME> toast
+    ; ---- M76/M236 "craft": top the stock leather up to 8 and craft the leather
+    ;      tunic (recipe 9: 8 leather -> tunic, vanilla 1.7.10), so the CRAFTED <NAME> toast
     ;      (long name through toastBuf) and the hotbar update can be shot
     lea  rcx, [szCraftArg]
     call cmd_has
     test eax, eax
     jz   .no_craft_arg
     mov  ecx, 20
-    mov  edx, 2
+    mov  edx, 6
     call add_n
+    call probe_wb_place             ; M244: leather tunic needs workbench
     mov  ecx, 9
     call recipe_take
+    call probe_wb_clear
 .no_craft_arg:
-    ; ---- M79 "cmd": run "/craft 9" (4 leather -> tunic) through chat_exec on
-    ;      the stock bag (leather topped up 2 -> 4), so the chat scrollback
+    ; ---- M79/M236 "cmd": run "/craft 9" (8 leather -> tunic) through chat_exec on
+    ;      the stock bag (leather topped up 2 -> 8), so the chat scrollback
     ;      reply, the toast and the hotbar update of a typed command can be shot
     lea  rcx, [szCmdArg]
     call cmd_has
     test eax, eax
     jz   .no_cmd_arg
     mov  ecx, 20
-    mov  edx, 2
+    mov  edx, 6
     call add_n
+    call probe_wb_place             ; M244: leather tunic needs workbench
     lea  rcx, [szProbeCraftFail]    ; "/craft 9"
     call chat_exec
+    call probe_wb_clear
 .no_cmd_arg:
     ; ---- M81 "list": run "/craft" (no argument) through chat_exec so the
     ;      three-line recipe list in the scrollback can be photographed
@@ -1772,7 +1865,15 @@ _start:
     ; ---- M90: block-break debris physics
     movss xmm0, [entDt]
     call particles_tick
-    ; ---- M41/M42 review: healing only while the world is actually running
+    ; ---- M41/M42 review: healing only while the world is actually running.
+    ; M260 faithful 1.7.10: exhaustion is charged FIRST each tick, then the
+    ; resulting food/saturation decide healing/starvation (vanilla onUpdate).
+    movss xmm0, [entDt]
+    call breath_step
+    movss xmm0, [entDt]
+    call suffocate_step
+    movss xmm0, [entDt]
+    call food_step
     movss xmm0, [entDt]
     call regen_step
     ; ---- M47: after dark, zombies rise at a distance from the player
@@ -2029,6 +2130,46 @@ _start:
     jne  .no_tprel_probe
     call tprel_probe
 .no_tprel_probe:
+
+    ; ---- M144: chat input cursor editing isolated closure probe (frame 20)
+    cmp  qword [rsp+0x28], 0
+    je   .no_chatedit_probe
+    cmp  r12d, 20
+    jne  .no_chatedit_probe
+    call chatedit_probe
+.no_chatedit_probe:
+
+    ; ---- M145: /give item names isolated closure probe (frame 20)
+    cmp  qword [rsp+0x28], 0
+    je   .no_givename_probe
+    cmp  r12d, 20
+    jne  .no_givename_probe
+    call givename_probe
+.no_givename_probe:
+
+    ; ---- M146: /time freeze/resume isolated closure probe (frame 20)
+    cmp  qword [rsp+0x28], 0
+    je   .no_timefreeze_probe
+    cmp  r12d, 20
+    jne  .no_timefreeze_probe
+    call timefreeze_probe
+.no_timefreeze_probe:
+
+    ; ---- M147: /weather natural isolated closure probe (frame 20)
+    cmp  qword [rsp+0x28], 0
+    je   .no_weathernatural_probe
+    cmp  r12d, 20
+    jne  .no_weathernatural_probe
+    call weathernatural_probe
+.no_weathernatural_probe:
+
+    ; ---- M149: timed /weather isolated closure probe (frame 20)
+    cmp  qword [rsp+0x28], 0
+    je   .no_weathertimed_probe
+    cmp  r12d, 20
+    jne  .no_weathertimed_probe
+    call weathertimed_probe
+.no_weathertimed_probe:
 
     ; ---- physics trace (playtest only)
     cmp  qword [rsp+0x28], 0
@@ -2289,21 +2430,20 @@ _start:
     inc  r9
     test al, al
     jnz  .ic_cmp
-    ; ---- M79: chat command "/craft 3" (recipe 3: 1 plank -> 2 sticks).  The
-    ;      bag now has 4 planks; chat_exec runs recipe_take, the reply line and
-    ;      the toast both read "CRAFTED STICK" (toastBuf), planks 4->3 and
-    ;      sticks 2 appear.
+    ; ---- M79/M237: chat command "/craft 3" (recipe 3: 2 planks -> 4 sticks,
+    ;      vanilla 1.7.10). Bag now has 4 planks; chat_exec runs recipe_take,
+    ;      reply/toast "CRAFTED STICK", planks 4->2, sticks 4 appear.
     mov  eax, [chatCount]
     mov  [probeOut], eax            ; chat lines before
     lea  rcx, [szProbeCraftCmd]
     call chat_exec
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 2
+    cmp  eax, 4
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 3
+    cmp  eax, 2
     jne  .inv_craft_bad
     mov  eax, [chatCount]
     mov  ecx, [probeOut]
@@ -2323,8 +2463,8 @@ _start:
     inc  r9
     test al, al
     jnz  .ic_cmp_stick
-    ; ---- "/craft 42" (no such recipe) and "/craft 9" (needs 4 leather) are
-    ;      refused with one chat line each and leave planks 3 / sticks 2 alone
+    ; ---- "/craft 42" (no such recipe) and "/craft 9" (needs 8 leather, M236) are
+    ;      refused with one chat line each and leave planks 2 / sticks 4 alone
     lea  rcx, [szProbeCraftBad]
     call chat_exec
     lea  rcx, [szProbeCraftFail]
@@ -2336,16 +2476,16 @@ _start:
     jne  .inv_craft_bad
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 2
+    cmp  eax, 4
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 3
+    cmp  eax, 2
     jne  .inv_craft_bad
     ; ---- M80: 32-bit wraparound must not sneak past the range checks.
-    ;      "/craft 4294967299" wraps to recipe 3 (craftable: planks 3 -> sticks)
+    ;      "/craft 4294967299" wraps to recipe 3 (craftable: planks 2 -> sticks)
     ;      and "/give 9 4294967297" wraps to count 1; both have to be refused
-    ;      with one chat line each and leave planks 3 / sticks 2 / cobble 0.
+    ;      with one chat line each and leave planks 2 / sticks 4 / cobble 0.
     lea  rcx, [szProbeCraftWrap]
     call chat_exec
     lea  rcx, [szProbeGiveWrap]
@@ -2357,30 +2497,30 @@ _start:
     jne  .inv_craft_bad
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 2
+    cmp  eax, 4
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 3
+    cmp  eax, 2
     jne  .inv_craft_bad
     mov  ecx, 9
     call hotbar_count_of
     test eax, eax
     jnz  .inv_craft_bad
     ; ---- M81: recipe by output name and the no-argument recipe list.
-    ;      "/craft stick" (lower case) -> recipe 3: planks 3->2, sticks 2->4,
+    ;      "/craft stick" (lower case) -> recipe 3: planks 2->0, sticks 4->8,
     ;      one chat line, toast+buffer "CRAFTED STICK"; "/craft workbench" is a
-    ;      valid name that fails on materials (needs 4 planks, bag has 2);
+    ;      valid name that fails on materials (needs 4 planks, bag has 0);
     ;      "/craft" alone prints 3 list lines; "/craft foo" is an unknown name.
     lea  rcx, [szProbeCraftStick]
     call chat_exec
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 4
+    cmp  eax, 8
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 2
+    test eax, eax
     jne  .inv_craft_bad
     lea  rdx, [toastBuf]
     cmp  [toastStr], rdx
@@ -2408,28 +2548,31 @@ _start:
     jne  .inv_craft_bad
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 4
+    cmp  eax, 8
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 2
+    test eax, eax
     jne  .inv_craft_bad
     mov  ecx, 9
     call hotbar_count_of
     test eax, eax
     jnz  .inv_craft_bad
-    ; ---- M82: "/craft stick" + 20 trailing spaces (raw 25 > 23) still trims
-    ;      to STICK and crafts (the 23-char limit is on the trimmed name):
-    ;      planks 2->1, sticks 4->6, one chat line.
+    ; ---- M82/M237: "/craft stick" + 20 trailing spaces (raw 25 > 23) trims
+    ;      to STICK and crafts (2 planks -> 4 sticks); top up 2 planks first:
+    ;      planks 2->0, sticks 8->12, one chat line.
+    mov  ecx, 10
+    mov  edx, 2
+    call add_n
     lea  rcx, [szProbeCraftPad]
     call chat_exec
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 6
+    cmp  eax, 12
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 1
+    test eax, eax
     jne  .inv_craft_bad
     ; ---- M82: a bad /time prints the help text (first char '/'; it used to
     ;      answer UNKNOWN COMMAND, first char 'U') and leaves dayTime alone.
@@ -2457,11 +2600,11 @@ _start:
     jne  .inv_craft_bad
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 6
+    cmp  eax, 12
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 1
+    test eax, eax
     jne  .inv_craft_bad
     mov  ecx, 9
     call hotbar_count_of
@@ -2496,20 +2639,20 @@ _start:
     jne  .inv_craft_bad
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 6
+    cmp  eax, 12
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 1
+    test eax, eax
     jne  .inv_craft_bad
     mov  ecx, 9
     call hotbar_count_of
     test eax, eax
     jnz  .inv_craft_bad
     ; ---- M99: numeric /craft junk must be refused with no effect.  Before,
-    ;      the tail was ignored and "/craft 3x" crafted recipe 3 (planks 1->0,
-    ;      sticks 6->8); each form now adds one "CRAFT NEEDS/CRAFT FAILED"
-    ;      line (a ' ' at +5, never CRAFTED's 'E') and the bag stays 6/1/0.
+    ;      the tail was ignored and "/craft 3x" crafted recipe 3 (planks 2->0,
+    ;      sticks 12->16 in the old 1-plank recipe; M237 bag stays 12/0/0); each form now adds one "CRAFT NEEDS/CRAFT FAILED"
+    ;      line (a ' ' at +5, never CRAFTED's 'E') and the bag stays 12/0/0.
     mov  eax, [chatCount]
     mov  [rsp+0x68], eax
     lea  rcx, [szProbeCraftJunk1]
@@ -2520,11 +2663,11 @@ _start:
     call chat_exec
     mov  ecx, 16
     call hotbar_count_of
-    cmp  eax, 6
+    cmp  eax, 12
     jne  .inv_craft_bad
     mov  ecx, 10
     call hotbar_count_of
-    cmp  eax, 1
+    test eax, eax
     jne  .inv_craft_bad
     mov  ecx, 9
     call hotbar_count_of
@@ -2569,9 +2712,24 @@ _start:
     mov  ecx, 16
     mov  edx, 2
     call add_n
+    ; M243: wood pick (3x3) also requires a workbench nearby; first without it
+    mov  ecx, 4
+    call recipe_take
+    test eax, eax
+    jnz  .inv_pick_bad
+    mov  ecx, 10
+    call hotbar_count_of
+    cmp  eax, 3
+    jne  .inv_pick_bad
+    mov  ecx, 16
+    call hotbar_count_of
+    cmp  eax, 2
+    jne  .inv_pick_bad
+    call probe_wb_place
     mov  ecx, 4                     ; recipe 4: 3 planks + 2 sticks -> wood pick
     call recipe_take
     mov  [probeCraft], eax
+    call probe_wb_clear
     mov  ecx, 17
     call hotbar_count_of
     mov  [probeOut], eax
@@ -2659,6 +2817,10 @@ _start:
     mov  [probeSlot], eax
     mov  dword [pHealth], 15
     mov  dword [regenT], 0
+    mov  eax, [pExhaust]
+    mov  [probeExhSave], eax
+    mov  eax, [regenHealAcc]
+    mov  [probeHealSave], eax
     xor  r13d, r13d
 .reg_loop:
     movss xmm0, [oneTenth]
@@ -2674,6 +2836,10 @@ _start:
     mov  eax, [probeSlot]
     mov  [pHealth], eax
     mov  dword [regenT], 0
+    mov  eax, [probeExhSave]
+    mov  [pExhaust], eax
+    mov  eax, [probeHealSave]
+    mov  [regenHealAcc], eax
     mov  dword [invPick2], 0
     ; ---- 5) M39: stone pick needs a workbench nearby — cobble x3 + stick x2 -> item 13, hits for 3
     xor  r13d, r13d
@@ -2764,6 +2930,136 @@ _start:
 .mine_range_bad:
     mov  dword [invMine], 0
 .mine_range_ok:
+    ; ---- M249/M250 faithful 1.7.10: underwater and/or airborne mining is
+    ; 5x slower each (stacks: 0.04 if both). Stone pick on stone 0.75s land ->
+    ; 34..42 steps at 0.1s when one factor, ~188 (allow 175..200) for both.
+    mov  eax, [eyeWet]
+    mov  [probeSlot], eax
+    mov  eax, [pOnGround]
+    mov  [probeArmor], eax
+    ; (a) underwater, on ground: x0.2, ~38 steps
+    mov  dword [eyeWet], 1
+    mov  dword [pOnGround], 1
+    mov  dword [hitX], 111
+    mov  dword [hitY], 112
+    mov  dword [hitZ], 113
+    mov  dword [mineTX], -999
+    mov  dword [mineProg], 0
+    xor  r13d, r13d
+.mine_wet_loop:
+    mov  ecx, 1
+    movss xmm0, [oneTenth]
+    call mine_step
+    inc  r13d
+    test eax, eax
+    jnz  .mine_wet_done
+    cmp  r13d, 80
+    jl   .mine_wet_loop
+    xor  r13d, r13d
+.mine_wet_done:
+    cmp  r13d, 34
+    jl   .mine_wet_bad
+    cmp  r13d, 42
+    jle  .mine_air_start
+.mine_wet_bad:
+    mov  dword [invMine], 0
+.mine_air_start:
+    ; (b) airborne on dry land: x0.2, ~38 steps
+    mov  eax, [probeSlot]
+    mov  [eyeWet], eax
+    mov  dword [pOnGround], 0
+    mov  dword [hitX], 111
+    mov  dword [hitY], 112
+    mov  dword [hitZ], 113
+    mov  dword [mineTX], -999
+    mov  dword [mineProg], 0
+    xor  r13d, r13d
+.mine_air_loop:
+    mov  ecx, 1
+    movss xmm0, [oneTenth]
+    call mine_step
+    inc  r13d
+    test eax, eax
+    jnz  .mine_air_done
+    cmp  r13d, 80
+    jl   .mine_air_loop
+    xor  r13d, r13d
+.mine_air_done:
+    cmp  r13d, 34
+    jl   .mine_air_bad
+    cmp  r13d, 42
+    jle  .mine_both_start
+.mine_air_bad:
+    mov  dword [invMine], 0
+.mine_both_start:
+    ; (c) both underwater and airborne: x0.2*x0.2=0.04, ~188 steps
+    mov  dword [eyeWet], 1
+    mov  dword [pOnGround], 0
+    mov  dword [hitX], 111
+    mov  dword [hitY], 112
+    mov  dword [hitZ], 113
+    mov  dword [mineTX], -999
+    mov  dword [mineProg], 0
+    xor  r13d, r13d
+.mine_both_loop:
+    mov  ecx, 1
+    movss xmm0, [oneTenth]
+    call mine_step
+    inc  r13d
+    test eax, eax
+    jnz  .mine_both_done
+    cmp  r13d, 300
+    jl   .mine_both_loop
+    xor  r13d, r13d
+.mine_both_done:
+    mov  eax, [probeSlot]
+    mov  [eyeWet], eax
+    mov  eax, [probeArmor]
+    mov  [pOnGround], eax
+    cmp  r13d, 175
+    jl   .mine_both_bad
+    cmp  r13d, 200
+    jle  .mine_penalty_ok
+.mine_both_bad:
+    mov  dword [invMine], 0
+.mine_penalty_ok:
+    ; (d) M251: body/feet in water but eyes above surface (inWater=1, eyeWet=0)
+    ; must NOT get the underwater mining penalty: expect land-ish 7..9 steps.
+    mov  eax, [inWater]
+    mov  [probeHealSave], eax
+    mov  dword [inWater], 1
+    mov  dword [eyeWet], 0
+    mov  dword [pOnGround], 1
+    mov  dword [hitX], 111
+    mov  dword [hitY], 112
+    mov  dword [hitZ], 113
+    mov  dword [mineTX], -999
+    mov  dword [mineProg], 0
+    xor  r13d, r13d
+.mine_dryeyes_loop:
+    mov  ecx, 1
+    movss xmm0, [oneTenth]
+    call mine_step
+    inc  r13d
+    test eax, eax
+    jnz  .mine_dryeyes_done
+    cmp  r13d, 40
+    jl   .mine_dryeyes_loop
+    xor  r13d, r13d
+.mine_dryeyes_done:
+    mov  eax, [probeHealSave]
+    mov  [inWater], eax
+    mov  eax, [probeSlot]
+    mov  [eyeWet], eax
+    mov  eax, [probeArmor]
+    mov  [pOnGround], eax
+    cmp  r13d, 7
+    jl   .mine_dryeyes_bad
+    cmp  r13d, 9
+    jle  .mine_dryeyes_ok
+.mine_dryeyes_bad:
+    mov  dword [invMine], 0
+.mine_dryeyes_ok:
     ; ---- M48 review: bare hand on stone -> mine_step reports "denied" (2),
     ;      which is what drives the STONE NEEDS A PICKAXE line in play
     mov  eax, [selBlock]
@@ -2800,9 +3096,15 @@ _start:
     cmp  r13d, 64
     jl   .leaf_loop
     ; ---- eating: 2 apples -> +4 twice from 10 health, then no more
+    mov  eax, [pFood]
+    mov  [probeFoodSave], eax
+    mov  eax, [pSat]
+    mov  [probeSatSave], eax
     mov  eax, [pHealth]
     mov  [probeSlot], eax
     mov  dword [pHealth], 10
+    mov  dword [pFood], 10          ; M223: hunger 10 -> 18 after two apples
+    mov  dword [pSat], 0
     mov  ecx, 19
     mov  edx, 2
     call add_n
@@ -2812,10 +3114,14 @@ _start:
     call eat_selected
     call eat_selected                ; no apple left -> health must not move
     mov  eax, [pHealth]
-    cmp  eax, 18
+    cmp  eax, 10                    ; M223: eating does not instant-heal
     sete al
     movzx eax, al
     mov  [invEat], eax               ; first full write: initialises inv_eat
+    cmp  dword [pFood], 18          ; two apples restore food 10 -> 18
+    sete al
+    movzx eax, al
+    and  [invEat], eax
     ; ---- M70/M73: the successful apple eats showed the ATE APPLE toast.
     ;      M73 review: these `and [invEat],eax` checks used to sit BEFORE the
     ;      initialiser above, so they ANDed into BSS zero and were lost the
@@ -2862,6 +3168,8 @@ _start:
     call hotbar_take_one           ; drop the probe apple
     ; ---- M51: porkchop (21) heals 6; leather (20) is not food
     mov  dword [pHealth], 10
+    mov  dword [pFood], 10          ; M223: food 10 -> 13
+    mov  dword [pSat], 0
     mov  ecx, 21
     mov  edx, 1
     call add_n
@@ -2869,7 +3177,11 @@ _start:
     call set_sel_block
     call eat_selected
     mov  eax, [pHealth]
-    cmp  eax, 16
+    cmp  eax, 10                    ; M223: no instant heal
+    sete al
+    movzx eax, al
+    and  [invEat], eax
+    cmp  dword [pFood], 13          ; raw porkchop restores 3 hunger
     sete al
     movzx eax, al
     and  [invEat], eax
@@ -2901,7 +3213,11 @@ _start:
     call set_sel_block
     call eat_selected                ; leather: no heal, stays in the bag
     mov  eax, [pHealth]
-    cmp  eax, 16
+    cmp  eax, 10                    ; M223: no instant heal
+    sete al
+    movzx eax, al
+    and  [invEat], eax
+    cmp  dword [pFood], 13          ; leather is not food
     sete al
     movzx eax, al
     and  [invEat], eax
@@ -2918,8 +3234,10 @@ _start:
     sete al
     movzx eax, al
     and  [invEat], eax
-    ; ---- M70: at full health an apple is not eaten and HEALTH FULL is shown
-    mov  dword [pHealth], 20
+    ; ---- M223: at full hunger an apple is not eaten even when hurt; FULL shown
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x40A00000   ; 5.0
     mov  ecx, 19
     mov  edx, 1
     call add_n
@@ -2927,7 +3245,11 @@ _start:
     call set_sel_block
     call eat_selected
     mov  eax, [pHealth]
-    cmp  eax, 20
+    cmp  eax, 10                    ; not healed because not eaten
+    sete al
+    movzx eax, al
+    and  [invEat], eax
+    cmp  dword [pFood], 20          ; hunger unchanged
     sete al
     movzx eax, al
     and  [invEat], eax
@@ -2954,8 +3276,35 @@ _start:
     mov  ecx, 19                    ; drop the probe apple again
     call hotbar_take_one
     call refresh_selection
+    ; ---- M245 vanilla: saturation after eating is clamped to food level.
+    ; Edge seed sat=18 > old food10; apple -> food14, sat+2.4=20.4 -> cap 14.0
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 10
+    mov  dword [pSat], 0x41900000   ; 18.0f
+    mov  eax, [sfxPlays]
+    mov  [probeSfx], eax            ; don't add an extra eat sfx to sfx_n
+    mov  ecx, 19
+    mov  edx, 1
+    call add_n
+    mov  ecx, 19
+    call set_sel_block
+    call eat_selected
+    cmp  dword [pFood], 14
+    sete al
+    movzx eax, al
+    and  [invEat], eax
+    cmp  dword [pSat], 0x41600000   ; 14.0f = clamped food level
+    sete al
+    movzx eax, al
+    and  [invEat], eax
+    mov  eax, [probeSfx]
+    mov  [sfxPlays], eax
     mov  dword [toastT], 0
     mov  qword [toastStr], 0
+    mov  eax, [probeFoodSave]
+    mov  [pFood], eax
+    mov  eax, [probeSatSave]
+    mov  [pSat], eax
     mov  eax, [probeSlot]
     mov  [pHealth], eax
     mov  dword [regenT], 0
@@ -3529,9 +3878,11 @@ _start:
     mov  ecx, 1
     mov  edx, 1
     call add_n
+    call probe_wb_place             ; M243: recipe 4 needs a nearby workbench
     mov  ecx, 4
     call recipe_take
     mov  [invRcp], eax
+    call probe_wb_clear
     mov  ecx, 17
     call hotbar_count_of
     cmp  eax, 1
@@ -3586,7 +3937,7 @@ _start:
 .rcp_bad:
     mov  dword [invRcp], 0
 .rcp_done:
-    ; ---- (3) M49: 4 cobblestone -> 4 stone bricks (block 12)
+    ; ---- (3) M49/M232: 4 stone (vanilla 1.7.10) -> 4 stone bricks (block 12)
     mov  dword [invBrick], 0
     xor  r13d, r13d
 .bag_clr3:
@@ -3601,10 +3952,10 @@ _start:
     inc  r13d
     jmp  .bag_clr3
 .bag_clr3_done:
-    mov  ecx, 9
+    mov  ecx, 1
     mov  edx, 4
     call add_n
-    mov  ecx, 7                     ; recipe 7: 4 cobble -> 4 stone bricks
+    mov  ecx, 7                     ; recipe 7: 4 stone -> 4 stone bricks
     call recipe_take
     mov  [invBrick], eax
     mov  ecx, 12
@@ -3617,7 +3968,7 @@ _start:
     sete al
     movzx eax, al
     and  [invBrick], eax
-    mov  ecx, 9
+    mov  ecx, 1
     call hotbar_count_of
     test eax, eax
     sete al
@@ -3685,7 +4036,7 @@ _start:
     sete al
     movzx eax, al
     and  [invSst], eax
-    ; ---- (5) M56: 4 leather -> leather tunic (22); wear it; damage reduction
+    ; ---- (5) M56/M236: 8 leather -> leather tunic (22); wear it; damage reduction
     mov  dword [armorOk], 0
     xor  r13d, r13d
 .bag_clr5:
@@ -3701,11 +4052,26 @@ _start:
     jmp  .bag_clr5
 .bag_clr5_done:
     mov  ecx, 20
-    mov  edx, 4
+    mov  edx, 8
     call add_n
-    mov  ecx, 9                     ; recipe 9: 4 leather -> 1 leather tunic
+    ; M244: 3x3 leather tunic needs a workbench: first without it must fail
+    mov  ecx, 9
+    call recipe_take
+    test eax, eax
+    jnz  .inv_armor_no_table_bad
+    mov  ecx, 20
+    call hotbar_count_of
+    cmp  eax, 8
+    jne  .inv_armor_no_table_bad
+    call probe_wb_place
+    mov  ecx, 9                     ; recipe 9: 8 leather -> 1 leather tunic
     call recipe_take
     mov  [armorOk], eax
+    call probe_wb_clear
+    jmp  .inv_armor_craft_done
+.inv_armor_no_table_bad:
+    mov  dword [armorOk], 0
+.inv_armor_craft_done:
     mov  ecx, 22
     call hotbar_count_of
     cmp  eax, 1
@@ -3733,6 +4099,8 @@ _start:
     mov  [probeSfx], eax
     mov  eax, [regenT]
     mov  [probeRegen], eax
+    mov  eax, [pExhaust]
+    mov  [probeExhSave], eax
     mov  eax, [toastT]
     mov  [probeToastT], eax
     mov  rax, [toastStr]
@@ -3823,6 +4191,8 @@ _start:
     mov  [toastT], eax
     mov  rax, [probeToastPtr]
     mov  [toastStr], rax
+    mov  eax, [probeExhSave]
+    mov  [pExhaust], eax
     ; ---- (6) M57: 4 cobble + 1 leaves -> 4 mossy cobblestone (14); needs a pick
     mov  dword [invMossy], 0
     xor  r13d, r13d
@@ -6168,6 +6538,26 @@ _start:
     call append_str
     mov  eax, [tprelProof]
     call append_u64
+    lea  rsi, [strChatEdit]
+    call append_str
+    mov  eax, [chatEditProof]
+    call append_u64
+    lea  rsi, [strGiveName]
+    call append_str
+    mov  eax, [giveNameProof]
+    call append_u64
+    lea  rsi, [strTimeFreeze]
+    call append_str
+    mov  eax, [timeFreezeProof]
+    call append_u64
+    lea  rsi, [strWeatherNatural]
+    call append_str
+    mov  eax, [weatherNaturalProof]
+    call append_u64
+    lea  rsi, [strWeatherTimed]
+    call append_str
+    mov  eax, [weatherTimedProof]
+    call append_u64
     lea  rsi, [strLen]
     call append_str
     mov  rax, rdi
@@ -7511,7 +7901,7 @@ skeleton_probe:
     sete al
     movzx eax, al
     and  ebx, eax
-    cmp  dword [regenT], 0
+    cmp  dword [regenT], 0x3F800000 ; M259: arrow hit keeps shared timer 1.0
     sete al
     movzx eax, al
     and  ebx, eax
@@ -7581,7 +7971,7 @@ skeleton_probe:
     sete al
     movzx eax, al
     and  ebx, eax
-    cmp  dword [regenT], 0
+    cmp  dword [regenT], 0x3F000000 ; M259: arrow hit keeps shared timer 0.5
     sete al
     movzx eax, al
     and  ebx, eax
@@ -9828,6 +10218,8 @@ qol_probe:
     mov  [rsp+QP_HEALTH], eax
     mov  eax, [regenT]
     mov  [rsp+QP_REGENT], eax
+    mov  eax, [regenHealAcc]        ; M272: snapshot fractional heal for full restore
+    mov  [probeQolHealAccSave], eax
     mov  eax, [hurtFlash]
     mov  [rsp+QP_HURTFLASH], eax
     mov  eax, [armorHp]
@@ -9929,6 +10321,7 @@ qol_probe:
     ; ================= A1) /heal: pHealth 5 -> 20, regenT cleared ==========
     mov  dword [pHealth], 5
     mov  dword [regenT], 0x3F000000     ; sentinel 0.5f
+    mov  dword [regenHealAcc], 0x3F000000 ; M270 sentinel fractional heal 0.5f
     mov  dword [hurtFlash], 0x3F000000  ; must stay untouched
     mov  dword [armorHp], 7             ; must stay untouched
     mov  ebp, [chatCount]
@@ -9958,6 +10351,10 @@ qol_probe:
     and  ebx, eax
     mov  eax, [regenT]
     test eax, eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0    ; M270: /heal to 20 clears fractional heal too
     sete al
     movzx eax, al
     and  ebx, eax
@@ -10409,6 +10806,8 @@ qol_probe:
     mov  [pHealth], eax
     mov  eax, [rsp+QP_REGENT]
     mov  [regenT], eax
+    mov  eax, [probeQolHealAccSave]
+    mov  [regenHealAcc], eax
     mov  eax, [rsp+QP_HURTFLASH]
     mov  [hurtFlash], eax
     mov  eax, [rsp+QP_ARMOR]
@@ -10533,9 +10932,14 @@ qol_probe:
     QP_AND_EQ32 [chatTp], [rsp+QP_CHATTP]
     QP_AND_EQ32 [chatTpClamp], [rsp+QP_CHATTPCLAMP]
     QP_AND_EQ32 [chatRx], [rsp+QP_CHATRX]
-    QP_AND_EQ32 [chatSent], [rsp+QP_CHATSENT]
-    QP_AND_EQ32 [wndChars], [rsp+QP_WNDCHARS]
-    mov  [qolProof], ebx            ; 1 only when every section AND restore passed
+QP_AND_EQ32 [chatSent], [rsp+QP_CHATSENT]
+QP_AND_EQ32 [wndChars], [rsp+QP_WNDCHARS]
+mov  eax, [probeQolHealAccSave]    ; M272: restored fractional heal bit check
+cmp  [regenHealAcc], eax
+sete al
+movzx eax, al
+and  ebx, eax
+mov  [qolProof], ebx            ; 1 only when every section AND restore passed
     add  rsp, QP_FRAME
     pop  r15
     pop  r14
@@ -11328,7 +11732,7 @@ spider_probe:
     SD_EQ [pHealth], 17
     SD_Z [armorHp]
     SD_EQ [hurtFlash], 0x3F800000
-    SD_Z [regenT]
+    SD_EQ [regenT], 0x3F000000 ; M259: hurt keeps timer 0.5
     mov  eax, [mobHurt]
     mov  ecx, [rsp+SDP_TMP1]
     inc  ecx
@@ -11384,7 +11788,7 @@ spider_probe:
     SD_EQ [pHealth], 18
     SD_Z [armorHp]
     SD_EQ [hurtFlash], 0x3F800000
-    SD_Z [regenT]
+    SD_EQ [regenT], 0x3F000000 ; M259: hurt keeps timer 0.5
     mov  eax, [toastT]
     test eax, eax
     setg al
@@ -12448,7 +12852,7 @@ repair_probe:
 ; M136 chicken_probe - isolated closure probe for the type-7 Chicken
 ;   (playtest frame 20, right after repair_probe).
 ;   A) real chat_exec("/summon chicken") -> SUMMONED CHICKEN, type 7, clean
-;      init, mobCount+1, safe slot; "/summon chickens" -> full NEEDS reply with
+;      init, mobCount+1, safe slot; "/summon chickenss" -> full NEEDS reply with
 ;      CHICKEN and no state change
 ;   B) real pig_tick for 120 x 0.05 s with the player 0.25 blocks away: position
 ;      changes, per-step displacement proves 1.3..1.6 speed, pHealth/mobHurt
@@ -16458,14 +16862,14 @@ pick_block_probe:
 ;   5 pushes (40 B) + 1536 B frame: rsp aligned at calls, [rsp..31] free.
 ; ===========================================================================
 %define CHP_SNAP       32
-%define CHP_DWORDS_N   44
-%define CHP_TOASTSTR   208
-%define CHP_CHATBUF    216
-%define CHP_CMDTOK     288
-%define CHP_CHATLINES  312
-%define CHP_HISTBUF    600
-%define CHP_HISTDRAFT  1176
-%define CHP_TMP0       1248
+%define CHP_DWORDS_N   45
+%define CHP_TOASTSTR   212
+%define CHP_CHATBUF    220
+%define CHP_CMDTOK     292
+%define CHP_CHATLINES  316
+%define CHP_HISTBUF    604
+%define CHP_HISTDRAFT  1180
+%define CHP_TMP0       1252
 %define CHP_FRAME      1536
 
 %macro CHP_EAX_IS 1
@@ -17126,6 +17530,43 @@ chat_history_probe:
     TPR_CHK_STATIC
 %endmacro
 
+%macro TPR_CALL_TP_OK_NB 4
+    mov  eax, [chatCount]
+    mov  [rsp+TPR_TMP0], eax
+    lea  rcx, [%1]
+    call chat_exec
+    TPR_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+TPR_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    TPR_CHK [chatHold], 600
+    lea  rdx, [szChatTp]
+    call ga_line_eq
+    and  ebx, eax
+    TPR_CHK_POS %2, %3, %4
+    TPR_CHK_STATIC
+%endmacro
+
+%macro TPR_SET_NEG_POSE 0
+    mov  dword [pX], 0xBE800000       ; -0.25 -> floor -1 at world edge
+    mov  dword [pY], 0x41D00000       ; 26.0
+    mov  dword [pZ], 0x42210000       ; 40.25 -> floor 40
+    mov  dword [pEyeX], 0xBE800000
+    mov  dword [pEyeY], 0x41DCF5C3    ; 26.0 + 1.62
+    mov  dword [pEyeZ], 0x42210000
+    mov  dword [pVX], 0x3FC00000
+    mov  dword [pVY], 0xC0100000
+    mov  dword [pVZ], 0x40700000
+    mov  dword [pYaw], 0x3F000000
+    mov  dword [pPitch], 0xBE800000
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x40000000
+%endmacro
+
 %macro TPR_RUN_BAD_TABLE 2
     lea  r12, [%1]
     mov  r13d, %2
@@ -17218,6 +17659,16 @@ tprel_probe:
     TPR_CALL_TP_OK tprCmdMixPrefix, 30, 26, 41
     TPR_CALL_TP_OK tprCmdRelPrefix, 42, 27, 37
     TPR_CALL_TP_OK tprCmdRelZero, 40, 26, 40
+
+    ; ================= C2) negative floor base at the west edge =============
+    TPR_SET_NEG_POSE
+    TPR_CALL_TP_OK_NB tprCmdRel0, 0, 26, 40
+    TPR_SET_NEG_POSE
+    TPR_CALL_TP_OK_NB tprCmdNegUp, 1, 26, 40
+    TPR_SET_NEG_POSE
+    TPR_CALL_TP_OK_NB tprCmdRelDown, 0, 0, 0
+    TPR_SET_NEG_POSE
+    TPR_CALL_TP_OK_NB tprCmdNegMix, 0, 27, 37
 
     ; ================= D) enormous relative offsets =========================
     TPR_CALL_TP_OK tprCmdHugePos, 79, 63, 79
@@ -17312,6 +17763,4549 @@ tprel_probe:
     pop  r14
     pop  r13
     pop  r12
+    pop  rbx
+    ret
+
+; ===========================================================================
+; M144 chatedit_probe - isolated cursor-editing closure probe.
+;   Playtest frame 20, right after tprel_probe.  Drives the real edit helpers,
+;   chat_set_input, history helpers and chat_submit; snapshots the same state
+;   as chat_history_probe (45 dwords incl. chatCursor + five byte arrays +
+;   toastStr) and restores/verifies everything at one unified tail.
+;     A) middle/start/end insertion, invalid chars, cursor>len clamp
+;     B) 71-char full buffer insert rejected with bytes/len/cursor unchanged
+;     C) backspace mid/start/end
+;     D) Delete/Left/Right/Home/End boundaries + unknown keys 0x41/0x0D
+;     E) history Up/Down set cursor to loaded/draft length (DRAFT 5)
+;     F) real chat_submit after middle insert ("HELO" -> Left Left -> 'L' ->
+;        "HELLO") records/sends line, clears input+len+cursor; empty submit
+;        also clears cursor; chat_hist_total stays unchanged for empty input.
+; ===========================================================================
+chatedit_probe:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, CHP_FRAME
+    cld
+    mov  dword [chatEditProof], 0
+    mov  ebx, 1
+    ; ---- entry snapshot: 45 dwords, toastStr, five byte arrays
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.cep_snap_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rdx]
+    mov  [rsp + CHP_SNAP + rcx*4], eax
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .cep_snap_dw
+    mov  rax, [toastStr]
+    mov  [rsp+CHP_TOASTSTR], rax
+    lea  rsi, [chatBuf]
+    lea  rdi, [rsp+CHP_CHATBUF]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [cmdTok]
+    lea  rdi, [rsp+CHP_CMDTOK]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [chatLines]
+    lea  rdi, [rsp+CHP_CHATLINES]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [chatHistBuf]
+    lea  rdi, [rsp+CHP_HISTBUF]
+    mov  ecx, CHATHIST_N*CHATLEN
+    rep  movsb
+    lea  rsi, [chatHistDraft]
+    lea  rdi, [rsp+CHP_HISTDRAFT]
+    mov  ecx, CHATLEN
+    rep  movsb
+
+    ; ================= A) insertion at middle / start / end ================
+    lea  rcx, [cepHello]
+    call chat_set_input
+    CHP_CHK [chatLen], 5
+    CHP_CHK [chatCursor], 5
+    mov  ecx, 0x24                  ; Home -> 0
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_CHK [chatCursor], 0
+    mov  ecx, 0x27                  ; Right twice -> 2
+    call chat_edit_key
+    call chat_edit_key
+    CHP_CHK [chatCursor], 2
+    mov  ecx, 'X'
+    call chat_insert_char
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepHexllo
+    CHP_CHK [chatLen], 6
+    CHP_CHK [chatCursor], 3
+    mov  ecx, 0x24                  ; Home -> 0, insert at start
+    call chat_edit_key
+    mov  ecx, 'A'
+    call chat_insert_char
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAhexllo
+    CHP_CHK [chatLen], 7
+    CHP_CHK [chatCursor], 1
+    mov  ecx, 0x23                  ; End -> len, append
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_CHK [chatCursor], 7
+    mov  ecx, '!'
+    call chat_insert_char
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAhexlloBang
+    CHP_CHK [chatLen], 8
+    CHP_CHK [chatCursor], 8
+    mov  ecx, 31                    ; out-of-range chars are rejected
+    call chat_insert_char
+    CHP_EAX_IS 0
+    CHP_BUF_EQ cepAhexlloBang
+    CHP_CHK [chatLen], 8
+    CHP_CHK [chatCursor], 8
+    mov  ecx, 127
+    call chat_insert_char
+    CHP_EAX_IS 0
+    CHP_CHK [chatLen], 8
+    CHP_CHK [chatCursor], 8
+    ; ---- cursor beyond len is clamped to len before inserting
+    lea  rcx, [cepAbc]
+    call chat_set_input
+    mov  dword [chatCursor], 99
+    mov  ecx, 'D'
+    call chat_insert_char
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAbcd
+    CHP_CHK [chatLen], 4
+    CHP_CHK [chatCursor], 4
+
+    ; ---- negative cursor defensively clamps to 0 before touching chatBuf
+    lea  rcx, [cepAbc]
+    call chat_set_input
+    mov  dword [chatCursor], -5
+    mov  ecx, 'D'
+    call chat_insert_char
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepDabc
+    CHP_CHK [chatLen], 4
+    CHP_CHK [chatCursor], 1
+    lea  rcx, [cepAbcde]
+    call chat_set_input
+    mov  dword [chatCursor], -3
+    mov  ecx, 0x2E
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepBcde
+    CHP_CHK [chatLen], 4
+    CHP_CHK [chatCursor], 0
+    lea  rcx, [cepAbc]
+    call chat_set_input
+    mov  dword [chatCursor], -2
+    call chat_backspace
+    CHP_EAX_IS 0
+    CHP_BUF_EQ cepAbc
+    CHP_CHK [chatLen], 3
+    CHP_CHK [chatCursor], 0
+
+    ; ================= B) 71-char full buffer rejects insert ==============
+    lea  rdi, [chatBuf]
+    mov  al, 'A'
+    mov  ecx, CHATLEN-1
+    rep  stosb
+    mov  byte [rdi], 0
+    mov  dword [chatLen], CHATLEN-1
+    mov  dword [chatCursor], 35
+    mov  ecx, 'X'
+    call chat_insert_char
+    CHP_EAX_IS 0
+    CHP_CHK [chatLen], CHATLEN-1
+    CHP_CHK [chatCursor], 35
+    movzx eax, byte [chatBuf+35]
+    cmp  eax, 'A'
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movzx eax, byte [chatBuf+70]
+    cmp  eax, 'A'
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movzx eax, byte [chatBuf+71]
+    cmp  eax, 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+
+    ; ================= C) backspace mid / at start / at end ===============
+    lea  rcx, [cepHello]
+    call chat_set_input
+    mov  ecx, 0x25                  ; Left twice: cursor 5 -> 3
+    call chat_edit_key
+    call chat_edit_key
+    CHP_CHK [chatCursor], 3
+    call chat_backspace
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepHelo
+    CHP_CHK [chatLen], 4
+    CHP_CHK [chatCursor], 2
+    mov  dword [chatCursor], 0
+    call chat_backspace
+    CHP_EAX_IS 0
+    CHP_BUF_EQ cepHelo
+    CHP_CHK [chatLen], 4
+    CHP_CHK [chatCursor], 0
+    lea  rcx, [cepAbc]
+    call chat_set_input
+    call chat_backspace
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAb
+    CHP_CHK [chatLen], 2
+    CHP_CHK [chatCursor], 2
+
+    ; ================= D) Delete / arrows / Home / End =====================
+    lea  rcx, [cepAbcde]
+    call chat_set_input
+    mov  ecx, 0x24                  ; Home 0
+    call chat_edit_key
+    mov  ecx, 0x27                  ; Right x2 -> 2
+    call chat_edit_key
+    call chat_edit_key
+    CHP_CHK [chatCursor], 2
+    mov  ecx, 0x2E                  ; Delete C -> ABDE
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAbde
+    CHP_CHK [chatLen], 4
+    CHP_CHK [chatCursor], 2
+    mov  ecx, 0x2E                  ; Delete D -> ABE
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAbe
+    CHP_CHK [chatLen], 3
+    CHP_CHK [chatCursor], 2
+    mov  ecx, 0x23                  ; End -> 3
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_CHK [chatCursor], 3
+    mov  ecx, 0x2E                  ; Delete at end: consumed, no change
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepAbe
+    CHP_CHK [chatLen], 3
+    CHP_CHK [chatCursor], 3
+    mov  ecx, 0x27                  ; Right at end: consumed, no change
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_CHK [chatCursor], 3
+    mov  ecx, 0x24                  ; Home -> 0
+    call chat_edit_key
+    mov  ecx, 0x25                  ; Left at 0: consumed, no change
+    call chat_edit_key
+    CHP_EAX_IS 1
+    CHP_CHK [chatCursor], 0
+    mov  ecx, 0x41                  ; other keys untouched
+    call chat_edit_key
+    CHP_EAX_IS 0
+    CHP_CHK [chatCursor], 0
+    CHP_BUF_EQ cepAbe
+    CHP_CHK [chatLen], 3
+    mov  ecx, 0x0D
+    call chat_edit_key
+    CHP_EAX_IS 0
+    CHP_CHK [chatCursor], 0
+    CHP_BUF_EQ cepAbe
+    CHP_CHK [chatLen], 3
+
+    ; ================= E) history recall / draft restore set cursor ========
+    call chp_zero_hist
+    mov  rcx, [chpHistStrs]
+    call chat_history_add
+    mov  rcx, [chpHistStrs+8]
+    call chat_history_add
+    lea  rcx, [cepDraft]
+    call chat_set_input
+    CHP_CHK [chatLen], 5
+    CHP_CHK [chatCursor], 5
+    call chat_history_up
+    CHP_EAX_IS 1
+    CHP_BUF_EQ chpH1
+    CHP_CHK [chatLen], 7
+    CHP_CHK [chatCursor], 7
+    call chat_history_up
+    CHP_EAX_IS 1
+    CHP_BUF_EQ chpH0
+    CHP_CHK [chatCursor], 7
+    call chat_history_down
+    CHP_EAX_IS 1
+    CHP_BUF_EQ chpH1
+    CHP_CHK [chatCursor], 7
+    call chat_history_down
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepDraft
+    CHP_CHK [chatLen], 5
+    CHP_CHK [chatCursor], 5
+    CHP_DRAFT_EQ cepDraft
+
+    ; ================= F) real submit after middle editing =================
+    call chp_zero_hist
+    lea  rcx, [cepHelo]
+    call chat_set_input
+    CHP_CHK [chatCursor], 4
+    mov  ecx, 0x25
+    call chat_edit_key
+    call chat_edit_key              ; cursor 2
+    CHP_CHK [chatCursor], 2
+    mov  ecx, 'L'
+    call chat_insert_char
+    CHP_EAX_IS 1
+    CHP_BUF_EQ cepHello
+    CHP_CHK [chatLen], 5
+    CHP_CHK [chatCursor], 3
+    mov  dword [chatOpen], 1
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [chatBuf]
+    call chat_submit
+    CHP_CHK [chatOpen], 0
+    CHP_CHK [chatLen], 0
+    CHP_CHK [chatCursor], 0
+    CHP_BUF_EQ chpEmpty
+    CHP_CHK [chatHistTotal], 1
+    CHP_SLOT_EQ 0, cepHello
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_LASTLINE_EQ cepHello
+    ; ---- empty submit closes and clears cursor without adding history
+    mov  dword [chatOpen], 1
+    mov  dword [chatCursor], 9
+    lea  rcx, [chatBuf]
+    call chat_submit
+    CHP_CHK [chatOpen], 0
+    CHP_CHK [chatLen], 0
+    CHP_CHK [chatCursor], 0
+    CHP_CHK [chatHistTotal], 1
+    CHP_BUF_EQ chpEmpty
+
+    ; ================= single unified restore tail ==========================
+.cep_restore:
+    cld
+    lea  rsi, [rsp+CHP_CHATBUF]
+    lea  rdi, [chatBuf]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_CMDTOK]
+    lea  rdi, [cmdTok]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [rsp+CHP_CHATLINES]
+    lea  rdi, [chatLines]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_HISTBUF]
+    lea  rdi, [chatHistBuf]
+    mov  ecx, CHATHIST_N*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_HISTDRAFT]
+    lea  rdi, [chatHistDraft]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.cep_rest_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rsp + CHP_SNAP + rcx*4]
+    mov  [rdx], eax
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .cep_rest_dw
+    mov  rax, [rsp+CHP_TOASTSTR]
+    mov  [toastStr], rax
+    ; ---- verify restored byte arrays and scalars
+    lea  rcx, [chatBuf]
+    lea  rdx, [rsp+CHP_CHATBUF]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [cmdTok]
+    lea  rdx, [rsp+CHP_CMDTOK]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatLines]
+    lea  rdx, [rsp+CHP_CHATLINES]
+    mov  r8d, CHATMAX*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatHistBuf]
+    lea  rdx, [rsp+CHP_HISTBUF]
+    mov  r8d, CHATHIST_N*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatHistDraft]
+    lea  rdx, [rsp+CHP_HISTDRAFT]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.cep_chk_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rdx]
+    cmp  eax, [rsp + CHP_SNAP + rcx*4]
+    jne  .cep_fail_after
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .cep_chk_dw
+    mov  rax, [toastStr]
+    cmp  rax, [rsp+CHP_TOASTSTR]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    jmp  .cep_store
+.cep_fail_after:
+    xor  ebx, ebx
+.cep_store:
+    mov  [chatEditProof], ebx
+    add  rsp, CHP_FRAME
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; ===========================================================================
+; M145 givename_probe - isolated closure probe for /give by item name.
+;   Playtest frame 20, right after chatedit_probe.  Drives the real chat_exec
+;   -> .ce_give -> give_named_resolve -> add_n path and restores the whole
+;   chat/bag/dword state at one tail.  Positive cases expect GAVE ITEMS and
+;   exactly the mapped hotbar[0] id/count (after rp_zero_bag); negative cases
+;   expect the legacy GIVE NEEDS / COUNT 1-384 line and an untouched empty
+;   bag; the full-bag case expects GIVE FAILED - BAG FULL with the six full
+;   slots preserved (add_n all-or-nothing).
+; ===========================================================================
+%define GNP_BAG       1260
+%define GNP_BAG_CNT   1284
+%define GNP_BAG_DUR   1308
+
+%macro GNP_OK 3
+    call rp_zero_bag
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [%1]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ szChatGiven
+    CHP_CHK [hotbar], %2
+    CHP_CHK [hotbarCount], %3
+%endmacro
+
+%macro GNP_ERR 2
+    call rp_zero_bag
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [%1]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ %2
+    CHP_CHK [hotbar], 0
+    CHP_CHK [hotbarCount], 0
+    CHP_CHK [hotbarDur], 0
+%endmacro
+
+%define GNP_TT 1332
+%define GNP_TS 1336
+%define GNP_TB 1344
+%define GNP_GB 1416
+%define GNP_MOV 1464
+%macro GNP_CRAFT 2
+    ; M160 review: snapshot full toast state + all 72 B bag untouched
+    mov  eax, [toastT]
+    mov  [rsp+GNP_TT], eax
+    mov  rax, [toastStr]
+    mov  [rsp+GNP_TS], rax
+    cld
+    lea  rsi, [toastBuf]
+    lea  rdi, [rsp+GNP_TB]
+    mov  ecx, 48
+    rep  movsb
+    call rp_zero_bag
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [%1]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ %2
+    CHP_CHK [hotbar], 0
+    CHP_CHK [hotbarCount], 0
+    CHP_CHK [hotbarDur], 0
+    CHP_CHK [hotbar+4], 0
+    CHP_CHK [hotbarCount+4], 0
+    CHP_CHK [hotbarDur+4], 0
+    CHP_CHK [hotbar+8], 0
+    CHP_CHK [hotbarCount+8], 0
+    CHP_CHK [hotbarDur+8], 0
+    CHP_CHK [hotbar+12], 0
+    CHP_CHK [hotbarCount+12], 0
+    CHP_CHK [hotbarDur+12], 0
+    CHP_CHK [hotbar+16], 0
+    CHP_CHK [hotbarCount+16], 0
+    CHP_CHK [hotbarDur+16], 0
+    CHP_CHK [hotbar+20], 0
+    CHP_CHK [hotbarCount+20], 0
+    CHP_CHK [hotbarDur+20], 0
+    mov  eax, [toastT]
+    cmp  eax, [rsp+GNP_TT]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  rax, [toastStr]
+    cmp  rax, [rsp+GNP_TS]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    lea  rcx, [toastBuf]
+    lea  rdx, [rsp+GNP_TB]
+    mov  r8d, 48
+    call rp_memeq
+    and  ebx, eax
+%endmacro
+
+%macro GNP_CRAFT_PLANK 0
+    call rp_zero_bag
+    mov  dword [hotbar], 5          ; one log -> recipe 0 yields 4 planks
+    mov  dword [hotbarCount], 1
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrPlank]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpPlanks
+    CHP_CHK [hotbar], 10
+    CHP_CHK [hotbarCount], 4
+%endmacro
+
+%macro GNP_CRAFT_BRICK 0
+    call rp_zero_bag
+    mov  dword [hotbar], 1          ; M232: four stone -> recipe 7 yields 4 stone bricks
+    mov  dword [hotbarCount], 4
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrBrick]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpBricks
+    CHP_CHK [hotbar], 12
+    CHP_CHK [hotbarCount], 4
+%endmacro
+
+%macro GNP_CRAFT_STICKS 0
+    call rp_zero_bag
+    mov  dword [hotbar], 10         ; M237: two planks -> recipe 3 yields 4 sticks
+    mov  dword [hotbarCount], 2
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrSticks]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ szCraftExpectStick
+    CHP_CHK [hotbar], 16
+    CHP_CHK [hotbarCount], 4
+%endmacro
+
+%macro GNP_CRAFT_WOODEN_PICK 0
+    call rp_zero_bag
+    mov  dword [hotbar], 10         ; 3 planks
+    mov  dword [hotbarCount], 3
+    mov  dword [hotbar+4], 16       ; + 2 sticks -> recipe 4 wood pick
+    mov  dword [hotbarCount+4], 2
+    call probe_wb_place             ; M243: wood pick needs a nearby workbench
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrWoodenPickCraft]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpWoodPick
+    CHP_CHK [hotbar], 17
+    CHP_CHK [hotbarCount], 1
+    call probe_wb_clear
+%endmacro
+
+%macro GNP_CRAFT_ARMOR 0
+    call rp_zero_bag
+    call probe_wb_place             ; M244: one bench for all three alias crafts
+    mov  dword [hotbar], 20         ; M236: eight leather -> armor alias recipe 9
+    mov  dword [hotbarCount], 8
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrArmor]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpTunic
+    CHP_CHK [hotbar], 22
+    CHP_CHK [hotbarCount], 1
+    ; M180: same recipe via chestplate alias
+    call rp_zero_bag
+    mov  dword [hotbar], 20
+    mov  dword [hotbarCount], 8
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrChestplate]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpTunic
+    CHP_CHK [hotbar], 22
+    CHP_CHK [hotbarCount], 1
+    ; M182: same recipe via leather chestplate alias
+    call rp_zero_bag
+    mov  dword [hotbar], 20
+    mov  dword [hotbarCount], 8
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrLeatherChestplate]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpTunic
+    CHP_CHK [hotbar], 22
+    CHP_CHK [hotbarCount], 1
+    call probe_wb_clear
+%endmacro
+
+%macro GNP_CRAFT_LEATHER 0
+    call rp_zero_bag
+    call probe_wb_place             ; M244: recipe 9 needs workbench
+    mov  dword [hotbar], 20         ; M236: eight leather -> recipe 9 yields 1 tunic
+    mov  dword [hotbarCount], 8
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpCrLeather]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ gnpExpTunic
+    CHP_CHK [hotbar], 22
+    CHP_CHK [hotbarCount], 1
+    call probe_wb_clear
+%endmacro
+
+givename_probe:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, CHP_FRAME
+    cld
+    mov  dword [giveNameProof], 0
+    mov  ebx, 1
+    mov  eax, [pSprinting]          ; M305: M277/M263 probes may change sprint flag
+    mov  [probeSprintSave], eax
+    ; ---- entry snapshot: 45 dwords, toastStr, five chat arrays, bag
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.gnp_snap_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rdx]
+    mov  [rsp + CHP_SNAP + rcx*4], eax
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .gnp_snap_dw
+    mov  rax, [toastStr]
+    mov  [rsp+CHP_TOASTSTR], rax
+    lea  rsi, [toastBuf]
+    lea  rdi, [rsp+GNP_GB]
+    mov  ecx, 48
+    rep  movsb
+    lea  rsi, [chatBuf]
+    lea  rdi, [rsp+CHP_CHATBUF]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [cmdTok]
+    lea  rdi, [rsp+CHP_CMDTOK]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [chatLines]
+    lea  rdi, [rsp+CHP_CHATLINES]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [chatHistBuf]
+    lea  rdi, [rsp+CHP_HISTBUF]
+    mov  ecx, CHATHIST_N*CHATLEN
+    rep  movsb
+    lea  rsi, [chatHistDraft]
+    lea  rdi, [rsp+CHP_HISTDRAFT]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [hotbar]
+    lea  rdi, [rsp+GNP_BAG]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [hotbarCount]
+    lea  rdi, [rsp+GNP_BAG_CNT]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [hotbarDur]
+    lea  rdi, [rsp+GNP_BAG_DUR]
+    mov  ecx, 24
+    rep  movsb
+
+    ; ================= positive name lookups ===============================
+    GNP_OK gnpStone, 1, 5
+    GNP_OK gnpStoneUpper, 1, 5
+    GNP_OK gnpDirt, 2, 12
+    GNP_OK gnpCobble, 9, 3
+    GNP_OK gnpStonePick, 18, 1
+    GNP_OK gnpStonePickSpaces, 18, 1
+    GNP_OK gnpWoodPick, 17, 1
+    GNP_OK gnpTunic, 22, 1
+    GNP_OK gnpChisel, 15, 4
+    GNP_OK gnpBricks, 12, 3
+    GNP_OK gnpWool, 23, 64
+    GNP_OK gnpNumeric, 9, 7
+    ; ---- M148: underscore/hyphen separators and optional minecraft: prefix
+    GNP_OK gnpUnderPick, 18, 1
+    GNP_OK gnpDashBricks, 12, 3
+    GNP_OK gnpDoubleUnder, 22, 1
+    GNP_OK gnpNsStone, 1, 5
+    GNP_OK gnpNsUpperPick, 18, 1
+    GNP_OK gnpNsChisel, 15, 4
+    ; ---- M159 common-name aliases beyond display names
+    GNP_OK gnpAliasCobble, 9, 3
+    GNP_OK gnpAliasWood, 17, 1
+    GNP_OK gnpAliasWooden, 17, 1
+    GNP_OK gnpAliasStone, 18, 1
+    GNP_OK gnpAliasTunic, 22, 1
+    GNP_OK gnpAliasPork, 21, 4
+    GNP_OK gnpAliasPlank, 10, 4
+    GNP_OK gnpAliasBrick, 12, 8
+    GNP_OK gnpAliasMossy, 14, 6
+    GNP_OK gnpAliasChiseled, 15, 5
+    GNP_OK gnpAliasWoodenPick, 17, 1
+    GNP_OK gnpAliasMossyCobble, 14, 6
+    GNP_OK gnpAliasStoneBrick, 12, 6
+    GNP_OK gnpAliasChiseledSand, 15, 5
+    GNP_OK gnpAliasBricks, 12, 6
+    GNP_OK gnpAliasSticks, 16, 8
+    GNP_OK gnpAliasApples, 19, 3
+    GNP_OK gnpAliasPorkchops, 21, 4
+    GNP_OK gnpAliasArmor, 22, 1
+    GNP_OK gnpAliasChestplate, 22, 1
+    GNP_OK gnpAliasLeatherArmorGive, 22, 1
+    GNP_OK gnpAliasLeatherChestplateGive, 22, 1
+    GNP_OK gnpAliasLogs, 5, 4
+    GNP_OK gnpAliasSandstones, 13, 2
+
+    ; ---- M145 review: helper must preserve nonvolatile RSI/RDI as well
+    lea  rcx, [gnpArgStone]
+    mov  rsi, 0x1122334455667788
+    mov  rdi, 0x8877665544332211
+    call give_named_resolve
+    cmp  eax, 1
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  edx, 5
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  rax, 0x1122334455667788
+    cmp  rsi, rax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  rax, 0x8877665544332211
+    cmp  rdi, rax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+
+    ; ================= negative syntax/range/unknown cases =================
+    GNP_ERR gnpUnknown, szChatBadGive
+    GNP_ERR gnpAir, szChatBadGive
+    GNP_ERR gnpNoCount, szChatBadGive
+    GNP_ERR gnpZero, szChatBadCount
+    GNP_ERR gnpTooMany, szChatBadCount
+    GNP_ERR gnpHuge, szChatBadCount
+    GNP_ERR gnpNeg, szChatBadGive
+    GNP_ERR gnpJunkCount, szChatBadGive
+    GNP_ERR gnpExtra, szChatBadGive
+    GNP_ERR gnpOnlyName, szChatBadGive
+    GNP_ERR gnpBadNum, szChatBadGive
+    GNP_ERR gnpAirNum, szChatBadGive
+    GNP_ERR gnpPickZero, szChatBadCount
+    GNP_ERR gnpTrailing, szChatBadGive
+    GNP_ERR gnpNsOnly, szChatBadGive
+    GNP_ERR gnpNsBad, szChatBadGive
+    GNP_ERR gnpAliasPickOnly, szChatBadGive
+
+    ; ================= full bag: named /give must not lie =================
+    call rp_zero_bag
+    lea  rdi, [hotbar]
+    mov  eax, 2
+    mov  ecx, 6
+.gnp_fill_ids:
+    mov  [rdi], eax
+    add  rdi, 4
+    inc  eax
+    dec  ecx
+    jnz  .gnp_fill_ids
+    lea  rdi, [hotbarCount]
+    mov  eax, 1
+    mov  ecx, 6
+    rep  stosd
+    lea  rdi, [hotbarDur]
+    xor  eax, eax
+    mov  ecx, 6
+    rep  stosd
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [gnpFull]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+    CHP_LASTLINE_EQ szChatBadFull
+    CHP_CHK [hotbar], 2
+    CHP_CHK [hotbarCount], 1
+    CHP_CHK [hotbar+20], 7
+    CHP_CHK [hotbarCount+20], 1
+
+    ; ================= M160: /craft name normalization =====================
+    ; Empty bag: a valid recipe name fails on materials (CRAFT FAILED line);
+    ; an unknown name prints the bad-recipe line. Neither changes inventory.
+    GNP_CRAFT gnpCrWood, szChatCraftFail
+    GNP_CRAFT gnpCrNsDash, szChatCraftFail
+    GNP_CRAFT gnpCrMultiSep, szChatCraftFail
+    GNP_CRAFT gnpCrStone, szChatCraftFail
+    GNP_CRAFT gnpCrBadPickaxe, szChatBadRecipe
+    GNP_CRAFT gnpCrEmptyNs, szChatBadRecipe
+    ; ---- M165 craft aliases: plank succeeds with a real log
+    GNP_CRAFT_PLANK
+    GNP_CRAFT gnpCrWoodPickaxe, szChatCraftFail
+    GNP_CRAFT gnpCrWoodenPickaxe, szChatCraftFail
+    GNP_CRAFT gnpCrStonePickaxe, szChatCraftFail
+    ; ---- M166 more craft aliases; brick succeeds with 4 cobble
+    GNP_CRAFT_BRICK
+    GNP_CRAFT gnpCrMossy, szChatCraftFail
+    GNP_CRAFT gnpCrChiseled, szChatCraftFail
+    GNP_CRAFT gnpCrTunic, szChatCraftFail
+    GNP_CRAFT_LEATHER
+    GNP_CRAFT_STICKS
+    GNP_CRAFT gnpCrBricks, szChatCraftFail
+    GNP_CRAFT_WOODEN_PICK
+    GNP_CRAFT_ARMOR
+    GNP_CRAFT gnpCrLeatherArmor, szChatCraftFail
+
+    ; ---- M206 faithful 1.7.10 leaf decay (ox-like check)
+    ; high air test site: log at (5,55,5), leaf at (5,56,5) distance1 and
+    ; leaf at (6,55,6) distance2. With the log present both survive.
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 5
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 56
+    mov  r8d, 5
+    mov  r9d, 6
+    call world_set_block
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 6
+    mov  r9d, 6
+    call world_set_block
+    mov  ecx, 9
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 6
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    call leaf_decay_around
+    test eax, eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 5
+    mov  edx, 56
+    mov  r8d, 5
+    call world_get_block
+    cmp  eax, 6
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 6
+    call world_get_block
+    cmp  eax, 6
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 9
+    mov  edx, 55
+    mov  r8d, 5
+    call world_get_block
+    cmp  eax, 6
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; break the log -> both orphan leaves decay in one pass; count == 2
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    call leaf_decay_around
+    cmp  eax, 3
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 5
+    mov  edx, 56
+    mov  r8d, 5
+    call world_get_block
+    test eax, eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 6
+    call world_get_block
+    test eax, eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 9
+    mov  edx, 55
+    mov  r8d, 5
+    call world_get_block
+    test eax, eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+
+    ; ---- M207 faithful 1.7.10 grass lifecycle: spread and die under cover
+    ; grass at (5,55,5), dirt at (6,55,5): adjacent grass spreads to dirt
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 3
+    call world_set_block
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 2
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    call grass_update_around
+    cmp  eax, 1
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 5
+    call world_get_block
+    cmp  eax, 3
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; place stone above grass at (5,55,5): that grass dies to dirt
+    mov  ecx, 5
+    mov  edx, 56
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 56
+    mov  r8d, 5
+    call grass_update_around
+    cmp  eax, 1
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    call world_get_block
+    cmp  eax, 2
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; uncovered neighbour grass at (6,55,5) stays grass
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 5
+    call world_get_block
+    cmp  eax, 3
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; cleanup test site back to air
+    mov  ecx, 5
+    mov  edx, 56
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 6
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+
+    ; ---- M208 faithful 1.7.10 air supply / drowning (eye underwater at 5,55,5)
+    mov  eax, [eyeWet]
+    mov  [probeEyeWetSave], eax     ; M253: save HUD/eye state before breath probes
+    mov  eax, [pExhaust]            ; M275: save BEFORE any real damage below
+    mov  [probeBreathExhSave], eax
+    mov  eax, [sfxPlays]
+    mov  [probeBreathSfxSave], eax
+    mov  eax, [pFood]               ; M301: save full M208/M212 lethal-probe state
+    mov  [probeFoodSave], eax
+    mov  eax, [pSat]
+    mov  [probeSatSave], eax
+    mov  eax, [regenHealAcc]
+    mov  [probeRegenAccSave], eax
+    mov  eax, [suffAcc]
+    mov  [probeSuffAccSave], eax
+    mov  eax, [pEyeX]
+    mov  [rsp+GNP_TB], eax
+    mov  eax, [pEyeY]
+    mov  [rsp+GNP_TB+4], eax
+    mov  eax, [pEyeZ]
+    mov  [rsp+GNP_TB+8], eax
+    mov  eax, [pBreath]
+    mov  [rsp+GNP_TB+12], eax
+    mov  eax, [breathAcc]
+    mov  [rsp+GNP_TB+16], eax
+    mov  eax, [pHealth]
+    mov  [rsp+GNP_TB+20], eax
+    mov  eax, [hurtFlash]
+    mov  [rsp+GNP_TB+24], eax
+    mov  eax, [regenT]
+    mov  [rsp+GNP_TB+28], eax
+    mov  eax, [armorHp]
+    mov  [rsp+GNP_TB+32], eax
+    ; put water at (5,55,5), eye inside, no armor
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 7
+    call world_set_block
+    mov  dword [pEyeX], 0x40A00000   ; 5.0
+    mov  dword [pEyeY], 0x425C0000   ; 55.0
+    mov  dword [pEyeZ], 0x40A00000   ; 5.0
+    mov  dword [armorHp], 0
+    mov  dword [pHealth], 20
+    mov  dword [pBreath], 10
+    mov  dword [breathAcc], 0
+    movss xmm0, [breathStep]
+    call breath_step
+    cmp  dword [pBreath], 9          ; one tick underwater decrements 1
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; start at -20: next tick hits -21 -> real player_hurt(2), breath resets 0
+    mov  dword [pBreath], -20
+    mov  dword [pHealth], 20
+    movss xmm0, [breathStep]
+    call breath_step
+    cmp  dword [pHealth], 18
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pBreath], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; M213: drowning is environmental -> bypass armor (tunic stays 12, full 2 dmg)
+    mov  dword [armorHp], 12
+    mov  dword [pBreath], -20
+    mov  dword [pHealth], 20
+    movss xmm0, [breathStep]
+    call breath_step
+    cmp  dword [pHealth], 18
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; surface: eye above water (55,56,5 -> y=56 air), breath refills +4
+    mov  dword [pEyeY], 0x42600000   ; 56.0
+    mov  dword [pBreath], 100
+    mov  dword [breathAcc], 0
+    movss xmm0, [breathStep]
+    call breath_step
+    cmp  dword [pBreath], 104
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; cleanup water block and restore all saved player globals
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  eax, [rsp+GNP_TB+0]
+    mov  [pEyeX], eax
+    mov  eax, [rsp+GNP_TB+4]
+    mov  [pEyeY], eax
+    mov  eax, [rsp+GNP_TB+8]
+    mov  [pEyeZ], eax
+    mov  eax, [rsp+GNP_TB+12]
+    mov  [pBreath], eax
+    mov  eax, [rsp+GNP_TB+16]
+    mov  [breathAcc], eax
+    mov  eax, [rsp+GNP_TB+20]
+    mov  [pHealth], eax
+    mov  eax, [rsp+GNP_TB+24]
+    mov  [hurtFlash], eax
+    mov  eax, [rsp+GNP_TB+28]
+    mov  [regenT], eax
+    mov  eax, [rsp+GNP_TB+32]
+    mov  [armorHp], eax
+
+    ; ---- M210 faithful 1.7.10: landing in water prevents fall damage
+    mov  eax, [hurtFlash]
+    mov  [rsp+GNP_TB+0], eax
+    mov  eax, [regenT]
+    mov  [rsp+GNP_TB+4], eax
+    mov  eax, [armorHp]
+    mov  [rsp+GNP_TB+8], eax
+    mov  eax, [pBreath]
+    mov  [rsp+GNP_TB+12], eax
+    mov  eax, [breathAcc]
+    mov  [rsp+GNP_TB+16], eax
+    mov  eax, [breathDeaths]
+    mov  [rsp+GNP_TB+20], eax
+    mov  dword [armorHp], 0
+    mov  eax, [pX]
+    mov  [rsp+GNP_MOV+0], eax
+    mov  eax, [pY]
+    mov  [rsp+GNP_MOV+4], eax
+    mov  eax, [pZ]
+    mov  [rsp+GNP_MOV+8], eax
+    mov  eax, [pVX]
+    mov  [rsp+GNP_MOV+12], eax
+    mov  eax, [pVY]
+    mov  [rsp+GNP_MOV+16], eax
+    mov  eax, [pVZ]
+    mov  [rsp+GNP_MOV+20], eax
+    mov  eax, [pYaw]
+    mov  [rsp+GNP_MOV+24], eax
+    mov  eax, [pPitch]
+    mov  [rsp+GNP_MOV+28], eax
+    mov  eax, [pOnGround]
+    mov  [rsp+GNP_MOV+32], eax
+    mov  eax, [pFallStart]
+    mov  [rsp+GNP_MOV+36], eax
+    mov  eax, [pHealth]
+    mov  [rsp+GNP_MOV+40], eax
+    mov  eax, [pDeaths]
+    mov  [rsp+GNP_MOV+44], eax
+    mov  eax, [inWater]
+    mov  [rsp+GNP_MOV+48], eax
+    mov  eax, [pEyeX]
+    mov  [rsp+GNP_MOV+52], eax
+    mov  eax, [pEyeY]
+    mov  [rsp+GNP_MOV+56], eax
+    mov  eax, [pEyeZ]
+    mov  [rsp+GNP_MOV+60], eax
+    mov  eax, [deltaT]
+    mov  [rsp+GNP_MOV+64], eax
+    mov  eax, [gravityDt]
+    mov  [rsp+GNP_MOV+68], eax
+    ; dry drop test site: stone floor at y=53, air above; drop from y=60
+    mov  ecx, 5
+    mov  edx, 53
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 54
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  dword [pX], 0x40B00000     ; 5.5
+    mov  dword [pY], 0x42700000     ; 60.0
+    mov  dword [pZ], 0x40B00000
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pYaw], 0
+    mov  dword [pPitch], 0
+    mov  dword [pOnGround], 0
+    mov  dword [pFallStart], 0x42700000
+    mov  dword [pHealth], 20
+    mov  dword [inWater], 0
+    movss xmm0, [entDt]
+    call player_set_dt
+    xor  r13d, r13d
+.dry_drop_tick:
+    xor  ecx, ecx
+    call player_tick
+    inc  r13d
+    cmp  dword [pOnGround], 0
+    jne  .dry_drop_landed
+    cmp  r13d, 400
+    jl   .dry_drop_tick
+.dry_drop_landed:
+    cmp  dword [pOnGround], 0
+    setne al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pHealth]
+    cmp  eax, 20
+    setl al
+    movzx eax, al
+    and  ebx, eax
+    ; water landing: same drop but y=54,55 are water over the stone floor
+    mov  ecx, 5
+    mov  edx, 54
+    mov  r8d, 5
+    mov  r9d, 7
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 7
+    call world_set_block
+    mov  dword [pY], 0x42700000
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 0
+    mov  dword [pFallStart], 0x42700000
+    mov  dword [pHealth], 20
+    mov  dword [inWater], 0
+    xor  r13d, r13d
+.water_drop_tick:
+    xor  ecx, ecx
+    call player_tick
+    inc  r13d
+    cmp  dword [pOnGround], 0
+    jne  .water_drop_landed
+    cmp  r13d, 600
+    jl   .water_drop_tick
+.water_drop_landed:
+    cmp  dword [pOnGround], 0
+    setne al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pFallStart]
+    cmp  eax, [pY]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; M210 review: single water cell at y54, high dt=0.05, drop from y61.33
+    ; (crosses into water on the landing frame); swept check must prevent damage.
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  dword [pX], 0x40B00000
+    mov  eax, [fallTestY]
+    mov  [pY], eax
+    mov  dword [pZ], 0x40B00000
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 0
+    mov  [pFallStart], eax
+    mov  dword [pHealth], 20
+    mov  dword [inWater], 0
+    movss xmm0, [breathStep]        ; 0.05 s physics step
+    call player_set_dt
+    xor  r13d, r13d
+.single_water_tick:
+    xor  ecx, ecx
+    call player_tick
+    inc  r13d
+    cmp  dword [pOnGround], 0
+    jne  .single_water_landed
+    cmp  r13d, 600
+    jl   .single_water_tick
+.single_water_landed:
+    cmp  dword [pOnGround], 0
+    setne al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; M208 review: lethal drowning respawn restores breath=300 and clears acc
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 7
+    call world_set_block
+    mov  dword [pEyeX], 0x40A00000   ; 5.0
+    mov  dword [pEyeY], 0x425C0000   ; 55.0
+    mov  dword [pEyeZ], 0x40A00000
+    mov  dword [pHealth], 1
+    mov  dword [armorHp], 0
+    mov  dword [pBreath], -20
+    mov  dword [breathAcc], 0
+    mov  dword [pFallStart], 0x428C0000 ; M274 seed stale fall baseline 70.0
+    mov  dword [pSprinting], 1       ; M277 seed active sprint before lethal hit
+    mov  eax, [pDeaths]
+    mov  [rsp+GNP_TB+24], eax
+    movss xmm0, [breathStep]
+    call breath_step
+    mov  eax, [rsp+GNP_TB+24]
+    inc  eax
+    cmp  [pDeaths], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pBreath], 300
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [breathAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pFallStart]          ; M274: respawn resets fall baseline to new pY
+    cmp  eax, [pY]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [hurtFlash], 0       ; M276: respawn clears lethal red hurt overlay
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSprinting], 0      ; M277: respawn also stops any stale sprint state
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [eyeWet], 0          ; M290: respawn clears stale underwater eye/HUD state
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [inWater], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pOnGround], 1
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pEyeX]               ; M292: respawn eye equals new head position
+    cmp  eax, [pX]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [pY]
+    addss xmm0, [eyeH]
+    movd eax, xmm0
+    cmp  eax, [pEyeY]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pEyeZ]
+    cmp  eax, [pZ]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M297: ANY lethal hit (not only drowning) respawns with full air
+    ; immediately; seed stale negative air + fractional acc then lethal hit.
+    mov  dword [pHealth], 1
+    mov  dword [armorHp], 12
+    mov  dword [pBreath], -10
+    mov  dword [breathAcc], 0x3E6B851F ; 0.23f stale phase
+    mov  dword [pFood], 7            ; M299 seeds: stale hunger/sat/timers
+    mov  dword [pSat], 0x40400000    ; 3.0f
+    mov  dword [pExhaust], 0x41100000 ; 9.0f
+    mov  dword [regenT], 0x40000000  ; 2.0f
+    mov  dword [regenHealAcc], 0x3F000000 ; 0.5f
+    mov  dword [suffAcc], 0x3F000000 ; 0.5f
+    mov  ecx, 20
+    call player_hurt_env
+    cmp  dword [pBreath], 300
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [breathAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pFood], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSat], 0x40A00000
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [suffAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M275: fell-out-of-world safeguard repositions at pY=30; it must also
+    ; reset pFallStart to 30 (old peak 70 would otherwise cause huge fall hurt).
+    mov  dword [pY], 0xC0A00000     ; -5.0 below killY(-4)
+    mov  dword [pVX], 0
+    mov  dword [pVY], 0
+    mov  dword [pVZ], 0
+    mov  dword [pOnGround], 0
+    mov  dword [pFallStart], 0x428C0000 ; stale peak 70.0
+    mov  dword [pHealth], 20
+    mov  dword [eyeWet], 1          ; M313 seed stale HUD eye-wet before reposition
+    mov  dword [pFood], 20          ; M317 allow real sprint stance while falling
+    movss xmm0, [breathStep]
+    call player_set_dt
+    mov  ecx, 65                    ; M317 W+Ctrl: stance sets pSprinting=1 pre-teleport
+    call player_tick
+    cmp  dword [pY], 0x41F00000     ; repositioned to y=30.0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pFallStart]
+    cmp  eax, [pY]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 20        ; no bogus fall damage on reposition
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [eyeWet], 0          ; M313 void-reposition clears stale eye-wet
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSprinting], 0      ; M317 safeguard teleport stops sprint state
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M282: fall damage rounds UP: distance-3 = 0.5 -> ceil=1 damage
+    ; (old floor truncation gave 0). Existing M210 dry-drop site has stone at
+    ; y=53 (top y=54); stand on it with fallStart=57.5.
+    mov  ecx, 5                     ; clear leftover water cells y54/y55 first
+    mov  edx, 54
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  dword [pX], 0x40B00000     ; 5.5
+    mov  dword [pY], 0x42580000     ; 54.0 on floor top
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pVX], 0
+    mov  dword [pVY], 0
+    mov  dword [pVZ], 0
+    mov  dword [inWater], 0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42660000 ; 57.5 => 0.5 beyond safe fall
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 12
+    movss xmm0, [breathStep]
+    call player_set_dt
+    xor  ecx, ecx
+    call player_tick
+    cmp  dword [pHealth], 19        ; ceil(0.5)=1 environmental damage
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12        ; fall bypasses armor
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; cleanup test column back to air
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 54
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  ecx, 5
+    mov  edx, 53
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  eax, [rsp+GNP_MOV+0]
+    mov  [pX], eax
+    mov  eax, [rsp+GNP_MOV+4]
+    mov  [pY], eax
+    mov  eax, [rsp+GNP_MOV+8]
+    mov  [pZ], eax
+    mov  eax, [rsp+GNP_MOV+12]
+    mov  [pVX], eax
+    mov  eax, [rsp+GNP_MOV+16]
+    mov  [pVY], eax
+    mov  eax, [rsp+GNP_MOV+20]
+    mov  [pVZ], eax
+    mov  eax, [rsp+GNP_MOV+24]
+    mov  [pYaw], eax
+    mov  eax, [rsp+GNP_MOV+28]
+    mov  [pPitch], eax
+    mov  eax, [rsp+GNP_MOV+32]
+    mov  [pOnGround], eax
+    mov  eax, [rsp+GNP_MOV+36]
+    mov  [pFallStart], eax
+    mov  eax, [rsp+GNP_MOV+40]
+    mov  [pHealth], eax
+    mov  eax, [rsp+GNP_MOV+44]
+    mov  [pDeaths], eax
+    mov  eax, [rsp+GNP_MOV+48]
+    mov  [inWater], eax
+    mov  eax, [rsp+GNP_MOV+52]
+    mov  [pEyeX], eax
+    mov  eax, [rsp+GNP_MOV+56]
+    mov  [pEyeY], eax
+    mov  eax, [rsp+GNP_MOV+60]
+    mov  [pEyeZ], eax
+    mov  eax, [rsp+GNP_MOV+64]
+    mov  [deltaT], eax
+    mov  eax, [rsp+GNP_MOV+68]
+    mov  [gravityDt], eax
+    mov  eax, [rsp+GNP_TB+0]
+    mov  [hurtFlash], eax
+    mov  eax, [rsp+GNP_TB+4]
+    mov  [regenT], eax
+    mov  eax, [rsp+GNP_TB+8]
+    mov  [armorHp], eax
+    mov  eax, [rsp+GNP_TB+12]
+    mov  [pBreath], eax
+    mov  eax, [rsp+GNP_TB+16]
+    mov  [breathAcc], eax
+    mov  eax, [rsp+GNP_TB+20]
+    mov  [breathDeaths], eax
+    mov  eax, [probeBreathExhSave]  ; M272: undo lethal-probe side effects
+    mov  [pExhaust], eax
+    cmp  [pExhaust], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeBreathSfxSave]
+    mov  [sfxPlays], eax
+    cmp  [sfxPlays], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+
+    ; ---- M211 faithful 1.7.10 suffocation: opaque solid head block hurts
+    mov  eax, [pEyeX]
+    mov  [rsp+GNP_TB+0], eax
+    mov  eax, [pEyeY]
+    mov  [rsp+GNP_TB+4], eax
+    mov  eax, [pEyeZ]
+    mov  [rsp+GNP_TB+8], eax
+    mov  eax, [pHealth]
+    mov  [rsp+GNP_TB+12], eax
+    mov  eax, [hurtFlash]
+    mov  [rsp+GNP_TB+16], eax
+    mov  eax, [regenT]
+    mov  [rsp+GNP_TB+20], eax
+    mov  eax, [armorHp]
+    mov  [rsp+GNP_TB+24], eax
+    mov  eax, [suffAcc]
+    mov  [rsp+GNP_TB+28], eax
+    mov  eax, [pExhaust]            ; M270: suffocation hits add +0.1 exhaust / sfx
+    mov  [probeSuffExhSave], eax
+    mov  eax, [sfxPlays]
+    mov  [probeSuffSfxSave], eax
+    ; stone at (7,57,5), eye inside, no armor -> 1 damage per 0.1 s tick
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    mov  dword [pEyeX], 0x40E00000   ; 7.0
+    mov  dword [pEyeY], 0x42640000   ; 57.0
+    mov  dword [pEyeZ], 0x40A00000   ; 5.0
+    mov  dword [armorHp], 12
+    mov  dword [pHealth], 20
+    mov  dword [suffAcc], 0
+    movss xmm0, [suffStep]
+    call suffocate_step
+    cmp  dword [pHealth], 19
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; glass is transparent: same eye inside glass8 -> no damage
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    mov  r9d, 8
+    call world_set_block
+    mov  dword [pHealth], 20
+    mov  dword [suffAcc], 0
+    movss xmm0, [suffStep]
+    call suffocate_step
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; air (non-solid) -> no damage
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  dword [pHealth], 20
+    mov  dword [suffAcc], 0
+    movss xmm0, [suffStep]
+    call suffocate_step
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M269: respawn restarts the suffocation tick phase. Seed acc=0.11s
+    ; and force a pDeaths mismatch (without changing pDeaths); a 0.1s call
+    ; must reset acc first, then apply exactly ONE tick -> health19 (not 18).
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 12
+    mov  dword [suffAcc], 0x3DE147AE ; 0.11f stale phase
+    mov  eax, [pDeaths]
+    dec  eax
+    mov  [suffDeaths], eax
+    movss xmm0, [suffStep]
+    call suffocate_step
+    cmp  dword [pHealth], 19
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [suffAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; restore the throwaway eye cell to air (original probe ended on air)
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    ; ---- M278: leaving the solid block clears the suffocation phase: eye in
+    ; air with stale acc=0.11s + 0.1s dt -> no damage, suffAcc reset to 0.
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 12
+    mov  dword [suffAcc], 0x3DE147AE ; 0.11f stale phase
+    movss xmm0, [suffStep]
+    call suffocate_step
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [suffAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M291: a lethal suffocation tick respawns (pDeaths++); the rest of
+    ; this batch must stop, not keep hurting the fresh 20-HP player. Seed
+    ; 0.2s phase + 0.1s dt = 3 ticks available; first tick kills HP1.
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    mov  eax, [pDeaths]
+    mov  [probeSuffDeathsSave], eax
+    mov  [suffDeaths], eax
+    mov  dword [pHealth], 1
+    mov  dword [armorHp], 12
+    mov  dword [suffAcc], 0x3E4CCCCD ; 0.2f
+    movss xmm0, [suffStep]
+    call suffocate_step
+    cmp  dword [pHealth], 20         ; respawned and NOT hurt again in same call
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeSuffDeathsSave]
+    inc  eax
+    cmp  [pDeaths], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 7
+    mov  edx, 57
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  eax, [probeSuffDeathsSave]
+    mov  [pDeaths], eax             ; undo probe respawn counter before M278
+    mov  [suffDeaths], eax
+    ; M270: undo real damage side effects (exhaustion +0.1 each, sfx +1 each)
+    mov  eax, [probeSuffExhSave]
+    mov  [pExhaust], eax
+    cmp  [pExhaust], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeSuffSfxSave]
+    mov  [sfxPlays], eax
+    cmp  [sfxPlays], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; restore saved player globals
+    mov  eax, [rsp+GNP_TB+0]
+    mov  [pEyeX], eax
+    mov  eax, [rsp+GNP_TB+4]
+    mov  [pEyeY], eax
+    mov  eax, [rsp+GNP_TB+8]
+    mov  [pEyeZ], eax
+    mov  eax, [rsp+GNP_TB+12]
+    mov  [pHealth], eax
+    mov  eax, [rsp+GNP_TB+16]
+    mov  [hurtFlash], eax
+    mov  eax, [rsp+GNP_TB+20]
+    mov  [regenT], eax
+    mov  eax, [rsp+GNP_TB+24]
+    mov  [armorHp], eax
+    mov  eax, [rsp+GNP_TB+28]
+    mov  [suffAcc], eax
+    ; M301: restore the four fresh-state fields changed by lethal probes;
+    ; placed after GNP_TB+28 which otherwise restores a post-probe suffAcc.
+    mov  eax, [probeFoodSave]
+    mov  [pFood], eax
+    cmp  [pFood], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeSatSave]
+    mov  [pSat], eax
+    cmp  [pSat], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeRegenAccSave]
+    mov  [regenHealAcc], eax
+    cmp  [regenHealAcc], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeSuffAccSave]
+    mov  [suffAcc], eax
+    cmp  [suffAcc], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+
+    ; ---- M214 faithful 1.7.10 block drop rules
+    mov  eax, [appleRng]
+    mov  [rsp+GNP_TB+32], eax
+    ; grass block (3) drops dirt (2)
+    mov  eax, 3
+    call dig_drop
+    cmp  eax, 2
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; glass (8) drops nothing (0)
+    mov  eax, 8
+    call dig_drop
+    test eax, eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; leaves (6) only ever drop apple(19) or nothing(0), never leaf block(6)
+    xor  r13d, r13d
+.m214_leaf_loop:
+    mov  eax, 6
+    call dig_drop
+    test eax, eax
+    jz   .m214_leaf_ok
+    cmp  eax, 19
+    je   .m214_leaf_ok
+    xor  eax, eax
+    and  ebx, eax
+    jmp  .m214_leaf_next
+.m214_leaf_ok:
+    nop
+.m214_leaf_next:
+    inc  r13d
+    cmp  r13d, 80
+    jl   .m214_leaf_loop
+    mov  eax, [rsp+GNP_TB+32]
+    mov  [appleRng], eax
+
+    ; ---- M215 faithful-style hunger: exhaustion/saturation/starvation/eating
+    mov  eax, [pFood]
+    mov  [rsp+GNP_TB+0], eax
+    mov  eax, [pSat]
+    mov  [rsp+GNP_TB+4], eax
+    mov  eax, [pExhaust]
+    mov  [rsp+GNP_TB+8], eax
+    mov  eax, [pHealth]
+    mov  [rsp+GNP_TB+16], eax
+    mov  eax, [hurtFlash]
+    mov  [rsp+GNP_TB+20], eax
+    mov  eax, [regenT]
+    mov  [rsp+GNP_TB+24], eax
+    mov  eax, [armorHp]
+    mov  [rsp+GNP_TB+28], eax
+    mov  eax, [selSlot]
+    mov  [rsp+GNP_TB+32], eax
+    mov  eax, [selBlock]
+    mov  [rsp+GNP_TB+36], eax
+    mov  eax, [pVX]
+    mov  [rsp+GNP_TB+40], eax
+    mov  eax, [pVZ]
+    mov  [rsp+GNP_TB+44], eax
+    ; M255: exhaustion 10, saturation 1, food 20, stationary. One deduction per
+    ; call/tick: first call spends sat 1 -> 0 (food 20), second call spends
+    ; one food -> 19.
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pSat], 0x3F800000    ; 1.0
+    mov  dword [pExhaust], 0x41200000 ; 10.0
+    mov  dword [pFood], 20
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pSat], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pFood], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pFood], 19
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; starvation: food 0 for 4 s -> environmental 1 dmg, armor 12 untouched
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pFood], 0
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 12
+    movss xmm0, [regenProbeSlow]     ; 4.0 s
+    call regen_step                  ; M256: starvation shares regenT foodTimer
+    cmp  dword [pHealth], 19
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; eating apple at full health but food 10: restores food 14, saturation 2.4
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pFood], 10
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 0
+    mov  dword [hotbar+20], 19       ; slot 5: one apple
+    mov  dword [hotbarCount+20], 1
+    mov  dword [hotbarDur+20], 0
+    mov  ecx, 19
+    call set_sel_block
+    call eat_selected
+    cmp  dword [pFood], 14
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [pSat]
+    cmp  eax, [satApple]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [hotbarCount+20], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; M217/M255: saturation 2.4; exhaustion10 -> first call deducts one point
+    ; (exhaust 6.0, sat 1.4), second call deducts another (exhaust 2.0, sat
+    ; residual ~0.4); food remains 14.
+    mov  dword [pExhaust], 0x41200000 ; 10.0
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pFood], 14
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSat], 0
+    setg al
+    movzx eax, al
+    and  ebx, eax
+    ; M255: one deduction per call/tick; exhaustion still 6.0 here, so a
+    ; second call consumes the second saturation point.
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pFood], 14
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSat], 0
+    setg al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [pSat]
+    comiss xmm0, [one]
+    setb al                          ; after two deductions residual sat < 1.0
+    movzx eax, al
+    and  ebx, eax
+    ; M254 vanilla strict > 4.0: exactly 4.0 does NOT drain yet
+    mov  dword [pExhaust], 0x40800000 ; 4.0 exact
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pFood], 14
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSat], 0
+    setg al
+    movzx eax, al
+    and  ebx, eax
+    ; 4.25 > 4.0 consumes residual saturation 0.4 -> clamp 0, food stays 14
+    mov  dword [pExhaust], 0x40880000 ; 4.25
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pFood], 14
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSat], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; only now, with saturation zero, next >4 exhaustion subtracts one food
+    mov  dword [pExhaust], 0x40880000 ; 4.25
+    movss xmm0, [breathStep]
+    call food_step
+    cmp  dword [pFood], 13
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; restore globals saved above
+    mov  eax, [rsp+GNP_TB+0]
+    mov  [pFood], eax
+    mov  eax, [rsp+GNP_TB+4]
+    mov  [pSat], eax
+    mov  eax, [rsp+GNP_TB+8]
+    mov  [pExhaust], eax
+    mov  eax, [rsp+GNP_TB+16]
+    mov  [pHealth], eax
+    mov  eax, [rsp+GNP_TB+20]
+    mov  [hurtFlash], eax
+    mov  eax, [rsp+GNP_TB+24]
+    mov  [regenT], eax
+    mov  eax, [rsp+GNP_TB+28]
+    mov  [armorHp], eax
+    mov  eax, [rsp+GNP_TB+32]
+    mov  [selSlot], eax
+    mov  eax, [rsp+GNP_TB+36]
+    mov  [selBlock], eax
+    mov  eax, [rsp+GNP_TB+40]
+    mov  [pVX], eax
+    mov  eax, [rsp+GNP_TB+44]
+    mov  [pVZ], eax
+
+    ; ---- M217 review: real death/respawn restores hunger 20 / sat 5 / acc 0
+    mov  eax, [pFood]
+    mov  [rsp+GNP_TB+0], eax
+    mov  eax, [pSat]
+    mov  [rsp+GNP_TB+4], eax
+    mov  eax, [pExhaust]
+    mov  [rsp+GNP_TB+8], eax
+    mov  eax, [foodDeaths]
+    mov  [rsp+GNP_TB+16], eax
+    mov  eax, [hurtFlash]
+    mov  [rsp+GNP_TB+20], eax
+    mov  eax, [regenT]
+    mov  [rsp+GNP_TB+24], eax
+    mov  eax, [armorHp]
+    mov  [rsp+GNP_TB+28], eax
+    mov  eax, [regenHealAcc]
+    mov  [rsp+GNP_TB+36], eax
+    mov  eax, [selBlock]
+    mov  [rsp+GNP_TB+40], eax
+    mov  eax, [pX]
+    mov  [rsp+GNP_MOV+0], eax
+    mov  eax, [pY]
+    mov  [rsp+GNP_MOV+4], eax
+    mov  eax, [pZ]
+    mov  [rsp+GNP_MOV+8], eax
+    mov  eax, [pVX]
+    mov  [rsp+GNP_MOV+12], eax
+    mov  eax, [pVY]
+    mov  [rsp+GNP_MOV+16], eax
+    mov  eax, [pVZ]
+    mov  [rsp+GNP_MOV+20], eax
+    mov  eax, [pYaw]
+    mov  [rsp+GNP_MOV+24], eax
+    mov  eax, [pPitch]
+    mov  [rsp+GNP_MOV+28], eax
+    mov  eax, [pOnGround]
+    mov  [rsp+GNP_MOV+32], eax
+    mov  eax, [pFallStart]
+    mov  [rsp+GNP_MOV+36], eax
+    mov  eax, [pHealth]
+    mov  [rsp+GNP_MOV+40], eax
+    mov  eax, [pDeaths]
+    mov  [rsp+GNP_MOV+44], eax
+    mov  eax, [inWater]
+    mov  [rsp+GNP_MOV+48], eax
+    mov  eax, [pEyeX]
+    mov  [rsp+GNP_MOV+52], eax
+    mov  eax, [pEyeY]
+    mov  [rsp+GNP_MOV+56], eax
+    mov  eax, [pEyeZ]
+    mov  [rsp+GNP_MOV+60], eax
+    mov  eax, [deltaT]
+    mov  [rsp+GNP_MOV+64], eax
+    mov  eax, [gravityDt]
+    mov  [rsp+GNP_MOV+68], eax
+    ; starving + hp1: real lethal environmental damage -> respawn
+    mov  dword [pFood], 0
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0x40000000  ; M258 seed: stale shared foodTimer 2.0
+    mov  dword [regenHealAcc], 0x3F000000 ; and fractional heal 0.5
+    mov  dword [pHealth], 1
+    mov  dword [armorHp], 0
+    mov  ecx, 2
+    call player_hurt_env
+    movss xmm0, [breathStep]
+    call food_step
+    mov  eax, [rsp+GNP_MOV+44]
+    inc  eax
+    cmp  [pDeaths], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pFood], 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pSat], 0x40A00000
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0           ; M258: fresh FoodStats timer on respawn
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0     ; no fractional heal carried across death
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M219 faithful 1.7.10: natural regen needs food>=18, costs 6 exhaustion
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVZ], xmm0
+    mov  dword [regenHealAcc], 0
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 17
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    movss xmm0, [regenProbeSlow]
+    call regen_step
+    cmp  dword [pHealth], 10         ; food17: no healing
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 18
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    movss xmm0, [regenProbeSlow]
+    call regen_step
+    cmp  dword [pHealth], 11         ; food18: one heal
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; +6.0 exhaustion per heal
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M222/M225 fast regen: accumulates cost/6 health fraction; integer hp
+    ; only when >=1.0. food20+sat5 -> cost5, heal5/6 per 0.5s tick.
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x40A00000   ; 5.0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbeFast]
+    call regen_step
+    cmp  dword [pHealth], 10         ; 5/6 < 1: no integer point yet
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40A00000 ; +min(sat,6)=5.0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0           ; exactly 0.5 s consumed, no leftover
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0     ; fractional heal stored (>0)
+    setg al
+    movzx eax, al
+    and  ebx, eax
+    ; second 0.5 s tick: 5/6+5/6=1.667 -> exactly one hp, residual <1
+    movss xmm0, [regenProbeFast]
+    call regen_step
+    cmp  dword [pHealth], 11
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [regenHealAcc]
+    comiss xmm0, [one]
+    setb al
+    movzx eax, al
+    and  ebx, eax
+    ; sat 10 -> cost capped 6.0, heal 6/6=1 -> one hp immediately, acc 0
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x41200000   ; 10.0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbeFast]
+    call regen_step
+    cmp  dword [pHealth], 11
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; capped at 6.0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; M225 boundary: sat 0.1 for ten 0.5s fast ticks -> heal fraction 10*0.1/6
+    ; = 0.1667 < 1: health must remain 10 (old integer implementation healed 10).
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x3DCCCCCD   ; 0.1f
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    xor  r13d, r13d
+.m225_low01_loop:
+    movss xmm0, [regenProbeFast]
+    call regen_step
+    inc  r13d
+    cmp  r13d, 10
+    jl   .m225_low01_loop
+    cmp  dword [pHealth], 10
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [regenHealAcc]
+    test eax, eax                    ; positive fractional value, < 1.0
+    setg al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [regenHealAcc]
+    comiss xmm0, [one]
+    setb al
+    movzx eax, al
+    and  ebx, eax
+    ; sat 0.4 for ten fast ticks: fraction 10*0.4/6 = 0.6667 < 1, still hp10
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x3ECCCCCD   ; 0.4f
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    xor  r13d, r13d
+.m225_low04_loop:
+    movss xmm0, [regenProbeFast]
+    call regen_step
+    inc  r13d
+    cmp  r13d, 10
+    jl   .m225_low04_loop
+    cmp  dword [pHealth], 10
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [regenHealAcc]
+    comiss xmm0, [one]
+    setb al
+    movzx eax, al
+    and  ebx, eax
+    ; sat 0 at food20 -> slow path needs 4.0 s (0.5 s gives nothing)
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbeFast]
+    call regen_step
+    cmp  dword [pHealth], 10
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [regenT], 0
+    movss xmm0, [regenProbeSlow]
+    call regen_step
+    cmp  dword [pHealth], 11
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; slow cost 6.0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M246 faithful 1.7.10 FoodStats: the SAME foodTickTimer (regenT) is
+    ; shared by fast and slow healing. Slow 0.4s then switch to fast (sat>0):
+    ; the next 0.1s reaches 0.5s and fires the fast heal immediately (timer
+    ; carries 0.4 + 0.1); this corrects the superseded M235 split-timer model.
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbe04]
+    call regen_step
+    cmp  dword [pHealth], 10
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0x3ECCCCCD ; 0.4f in shared timer
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [pSat], 0x40C00000   ; 6.0 -> fast path active
+    movss xmm0, [regenProbe01]
+    call regen_step
+    cmp  dword [pHealth], 11         ; 0.4+0.1=0.5s -> fast heal immediately
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; cost 6.0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0           ; 0.5 consumed exactly
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; slow accumulator carries across ticks in the same timer: 2.0+2.0=4.0s
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbe02]
+    call regen_step
+    cmp  dword [pHealth], 10
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0x40000000 ; 2.0f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [regenProbe02]
+    call regen_step
+    cmp  dword [pHealth], 11
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; 6.0f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0       ; 2+2-4 exact
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M247: high slow residual then switch fast must fire at most ONE
+    ; immediate fast heal and reset the shared timer to 0; it must not turn
+    ; the residual into several consecutive fast heals.
+    mov  dword [pHealth], 10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbe38]
+    call regen_step
+    cmp  dword [pHealth], 10         ; 3.8 < 4.0 slow threshold
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [pSat], 0x40C00000   ; switch fast (sat6)
+    movss xmm0, [regenProbe01]
+    call regen_step
+    cmp  dword [pHealth], 11         ; 3.8+0.1>=0.5: one fast heal, timer->0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; +6.0 once
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [regenProbe01]
+    call regen_step
+    cmp  dword [pHealth], 11         ; next 0.1s from 0: no second heal
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000 ; unchanged
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    movss xmm0, [regenProbe04]
+    call regen_step
+    cmp  dword [pHealth], 12         ; 0.1+0.4=0.5: next fast heal normally
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x41400000 ; 6.0 + 6.0 = 12.0f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M256: starvation and regeneration share the SAME foodTimer (regenT).
+    ; Slow heal accumulates 3.8s at food18; then food drops to 0 and 0.3s more
+    ; crosses 4.0s -> immediate 1 starvation damage (bypasses armor12), timer reset.
+    mov  dword [pFood], 18
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [pHealth], 10
+    mov  dword [armorHp], 12
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0
+    movss xmm0, [regenProbe38]
+    call regen_step
+    cmp  dword [pHealth], 10         ; 3.8 < 4.0 slow heal: no heal yet
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [pFood], 0            ; now starving; same regenT carries 3.8s
+    movss xmm0, [regenProbe03]
+    call regen_step
+    cmp  dword [pHealth], 9          ; 3.8+0.3=4.1 -> one starvation hit
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12         ; environmental, armor untouched
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x3DCCCCCD ; hurt_env +0.1 exhaustion
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0           ; shared timer reset on trigger
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M260: vanilla tick order = exhaustion first, then healing decision.
+    ; sat1.0, food20, exhaustion4.5, regenT0.5, dt=0:
+    ;   food_step -> exhaustion0.5, sat0 (food stays20)
+    ;   regen_step -> sat0 => slow path, regenT0.5<4 => NO heal (health10).
+    ; Old reversed order (regen then food): fast event fires first -> regenT0,
+    ; exhaust 4.5+1.0=5.5, healAcc += 1.0/6 (~0.1667), health STAYS 10;
+    ; then food_step drains one -> exhaust1.5, sat0. Final differs in regenT/
+    ; exhaust/healAcc (health10 and sat0 alone are not discriminators).
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x3F800000    ; 1.0
+    mov  dword [pExhaust], 0x40900000 ; 4.5
+    mov  dword [pHealth], 10
+    mov  dword [regenT], 0x3F000000  ; 0.5
+    mov  dword [regenHealAcc], 0
+    xorps xmm0, xmm0
+    call food_step
+    xorps xmm0, xmm0
+    call regen_step
+    cmp  dword [pSat], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x3F000000 ; 0.5f left
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 10         ; slow path, no fast heal this tick
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0x3F000000  ; unchanged 0.5s slow progress
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M263: walking exhaustion coefficient follows the real sprint state
+    ; pSprinting (set by player_move only when sprint speed actually applied),
+    ; not a horizontal-speed heuristic. pVX=1, dt=1:
+    ;   walk -> 0.01 ; sprint -> 0.10
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x40A00000    ; 5.0
+    mov  dword [pExhaust], 0
+    mov  dword [pVX], 0x3F800000     ; 1.0
+    mov  dword [pVZ], 0
+    mov  dword [pSprinting], 0
+    movss xmm0, [one]
+    call food_step
+    cmp  dword [pExhaust], 0x3C23D70A ; 0.01f walk
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [pExhaust], 0
+    mov  dword [pSprinting], 1
+    movss xmm0, [one]
+    call food_step
+    cmp  dword [pExhaust], 0x3DCCCCCD ; 0.1f sprint
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; high speed without sprint flag (e.g. knockback/sliding) stays walk 0.01:
+    ; pVX=6, dt=1 -> 0.06, NOT sprint 0.6.
+    mov  dword [pExhaust], 0
+    mov  dword [pSprinting], 0
+    mov  dword [pVX], 0x40C00000     ; 6.0
+    movss xmm0, [one]
+    call food_step
+    cmp  dword [pExhaust], 0x3D75C28F ; 0.06f walk*speed
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  dword [pVX], 0
+    mov  dword [pVZ], 0
+    mov  dword [pSprinting], 0
+    ; ---- M267: slow heal that reaches full health 20 discards any fractional
+    ; heal accumulator immediately (not only on a later .rs_full tick).
+    mov  dword [pFood], 18
+    mov  dword [pSat], 0
+    mov  dword [pExhaust], 0
+    mov  dword [pHealth], 19
+    mov  dword [regenT], 0
+    mov  dword [regenHealAcc], 0x3F000000 ; stale fractional 0.5
+    movss xmm0, [regenProbeSlow]          ; 4.0 s
+    call regen_step
+    cmp  dword [pHealth], 20              ; slow +1 reaches cap 20
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x40C00000     ; +6.0 exhaustion
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenHealAcc], 0          ; fractional heal discarded at full
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [regenT], 0                ; timer reset on trigger
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M221 faithful 1.7.10: taking damage adds 0.1 exhaustion
+    mov  dword [pExhaust], 0
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 0
+    mov  ecx, 1
+    call player_hurt_env
+    cmp  dword [pExhaust], 0x3DCCCCCD ; 0.1f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 19
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M224 faithful 1.7.10: fall damage bypasses armor
+    mov  ecx, 5
+    mov  edx, 53
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    movss xmm0, [entDt]
+    call player_set_dt
+    mov  dword [pX], 0x40B00000      ; 5.5
+    mov  dword [pY], 0x42700000      ; 60.0
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 0
+    mov  dword [pFallStart], 0x42700000
+    mov  dword [pHealth], 20
+    mov  dword [armorHp], 12
+    mov  dword [inWater], 0
+    xor  r13d, r13d
+.m224_fall_tick:
+    xor  ecx, ecx
+    call player_tick
+    inc  r13d
+    cmp  dword [pOnGround], 0
+    jne  .m224_fall_landed
+    cmp  r13d, 400
+    jl   .m224_fall_tick
+.m224_fall_landed:
+    cmp  dword [pOnGround], 0
+    setne al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pHealth], 17         ; drop 6 blocks -> 3 dmg, not halved
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [armorHp], 12         ; armor durability untouched
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 5
+    mov  edx, 53
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    ; ---- M230 faithful 1.7.10: breaking a block adds 0.005 exhaustion
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    mov  r9d, 8                      ; glass at (5,55,5), drops nothing
+    call world_set_block
+    mov  dword [pX], 0x40B00000      ; 5.5
+    mov  dword [pY], 0x42640000      ; 57.0
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    mov  dword [pPitch], 0xBFC90FDB  ; -pi/2 look straight down
+    mov  dword [pEyeX], 0x40B00000
+    mov  dword [pEyeY], 0x426A0000   ; 58.5
+    mov  dword [pEyeZ], 0x40B00000
+    mov  dword [pExhaust], 0
+    mov  dword [selBlock], 0         ; bare hand can break glass
+    call dig_selected
+    cmp  dword [pExhaust], 0x3BA3D70A ; 0.005f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    call world_get_block
+    test eax, eax                    ; glass was really removed
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  ecx, 5
+    mov  edx, 55
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    ; ---- M218 faithful 1.7.10: sprint requires food > 6
+    movss xmm0, [entDt]
+    call player_set_dt
+    ; food 20 sprint baseline
+    mov  dword [pX], 0x40B00000      ; 5.5
+    mov  dword [pY], 0x42600000      ; 56.0
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    mov  dword [pPitch], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42600000
+    mov  dword [inWater], 0
+    mov  dword [pFood], 20
+    mov  ecx, 65                     ; forward(1) + sprint(64)
+    call player_tick
+    mov  eax, [pVZ]
+    mov  [rsp+GNP_TB+32], eax
+    ; food 7 still allowed -> same sprint velocity
+    mov  dword [pX], 0x40B00000
+    mov  dword [pY], 0x42600000
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42600000
+    mov  dword [inWater], 0
+    mov  dword [pFood], 7
+    mov  ecx, 65
+    call player_tick
+    mov  eax, [pVZ]
+    cmp  eax, [rsp+GNP_TB+32]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; food 6 cannot sprint -> slower (pVZ less negative / greater)
+    mov  dword [pX], 0x40B00000
+    mov  dword [pY], 0x42600000
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42600000
+    mov  dword [inWater], 0
+    mov  dword [pFood], 6
+    mov  ecx, 65
+    call player_tick
+    movss xmm0, [pVZ]
+    comiss xmm0, [rsp+GNP_TB+32]
+    seta al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M220 faithful 1.7.10: jump exhaustion 0.05 walk / 0.2 sprint
+    ; walking jump (bit16 only)
+    mov  dword [pX], 0x40B00000
+    mov  dword [pY], 0x42600000
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42600000
+    mov  dword [inWater], 0
+    mov  dword [pFood], 20
+    mov  dword [pExhaust], 0
+    mov  ecx, 16
+    call player_tick
+    cmp  dword [pExhaust], 0x3D4CCCCD ; 0.05f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; sprint forward jump (1|16|64=81), food20 -> 0.2
+    mov  dword [pX], 0x40B00000
+    mov  dword [pY], 0x42600000
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42600000
+    mov  dword [inWater], 0
+    mov  dword [pFood], 20
+    mov  dword [pExhaust], 0
+    mov  ecx, 81
+    call player_tick
+    cmp  dword [pExhaust], 0x3E4CCCCD ; 0.2f
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; food6 cannot sprint: same keys only walking jump 0.05
+    mov  dword [pX], 0x40B00000
+    mov  dword [pY], 0x42600000
+    mov  dword [pZ], 0x40B00000
+    mov  dword [pYaw], 0
+    xorps xmm0, xmm0
+    movss [pVX], xmm0
+    movss [pVY], xmm0
+    movss [pVZ], xmm0
+    mov  dword [pOnGround], 1
+    mov  dword [pFallStart], 0x42600000
+    mov  dword [inWater], 0
+    mov  dword [pFood], 6
+    mov  dword [pExhaust], 0
+    mov  ecx, 81
+    call player_tick
+    cmp  dword [pExhaust], 0x3D4CCCCD
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; restore saved food and player state
+    mov  eax, [rsp+GNP_TB+0]
+    mov  [pFood], eax
+    mov  eax, [rsp+GNP_TB+4]
+    mov  [pSat], eax
+    mov  eax, [rsp+GNP_TB+8]
+    mov  [pExhaust], eax
+    mov  eax, [rsp+GNP_TB+16]
+    mov  [foodDeaths], eax
+    mov  eax, [rsp+GNP_TB+20]
+    mov  [hurtFlash], eax
+    mov  eax, [rsp+GNP_TB+24]
+    mov  [regenT], eax
+    mov  eax, [rsp+GNP_TB+28]
+    mov  [armorHp], eax
+    mov  eax, [rsp+GNP_TB+36]
+    mov  [regenHealAcc], eax
+    mov  eax, [rsp+GNP_TB+40]
+    mov  [selBlock], eax
+    mov  eax, [rsp+GNP_MOV+0]
+    mov  [pX], eax
+    mov  eax, [rsp+GNP_MOV+4]
+    mov  [pY], eax
+    mov  eax, [rsp+GNP_MOV+8]
+    mov  [pZ], eax
+    mov  eax, [rsp+GNP_MOV+12]
+    mov  [pVX], eax
+    mov  eax, [rsp+GNP_MOV+16]
+    mov  [pVY], eax
+    mov  eax, [rsp+GNP_MOV+20]
+    mov  [pVZ], eax
+    mov  eax, [rsp+GNP_MOV+24]
+    mov  [pYaw], eax
+    mov  eax, [rsp+GNP_MOV+28]
+    mov  [pPitch], eax
+    mov  eax, [rsp+GNP_MOV+32]
+    mov  [pOnGround], eax
+    mov  eax, [rsp+GNP_MOV+36]
+    mov  [pFallStart], eax
+    mov  eax, [rsp+GNP_MOV+40]
+    mov  [pHealth], eax
+    mov  eax, [rsp+GNP_MOV+44]
+    mov  [pDeaths], eax
+    mov  eax, [rsp+GNP_MOV+48]
+    mov  [inWater], eax
+    mov  eax, [rsp+GNP_MOV+52]
+    mov  [pEyeX], eax
+    mov  eax, [rsp+GNP_MOV+56]
+    mov  [pEyeY], eax
+    mov  eax, [rsp+GNP_MOV+60]
+    mov  [pEyeZ], eax
+    mov  eax, [rsp+GNP_MOV+64]
+    mov  [deltaT], eax
+    mov  eax, [rsp+GNP_MOV+68]
+    mov  [gravityDt], eax
+
+    ; ---- M216 vanilla-style critical hit: falling melee does 1.5x
+    mov  eax, [pX]
+    mov  [rsp+GNP_MOV+0], eax
+    mov  eax, [pY]
+    mov  [rsp+GNP_MOV+4], eax
+    mov  eax, [pZ]
+    mov  [rsp+GNP_MOV+8], eax
+    mov  eax, [pYaw]
+    mov  [rsp+GNP_MOV+12], eax
+    mov  eax, [pEyeX]
+    mov  [rsp+GNP_MOV+16], eax
+    mov  eax, [pEyeY]
+    mov  [rsp+GNP_MOV+20], eax
+    mov  eax, [pEyeZ]
+    mov  [rsp+GNP_MOV+24], eax
+    mov  eax, [pOnGround]
+    mov  [rsp+GNP_MOV+28], eax
+    mov  eax, [pVY]
+    mov  [rsp+GNP_MOV+32], eax
+    mov  eax, [inWater]
+    mov  [rsp+GNP_MOV+36], eax
+    mov  eax, [mobCount]
+    mov  [rsp+GNP_MOV+40], eax
+    mov  eax, [mobX]
+    mov  [rsp+GNP_MOV+44], eax
+    mov  eax, [mobY]
+    mov  [rsp+GNP_MOV+48], eax
+    mov  eax, [mobZ]
+    mov  [rsp+GNP_MOV+52], eax
+    mov  eax, [mobHp]
+    mov  [rsp+GNP_MOV+56], eax
+    mov  eax, [mobType]
+    mov  [rsp+GNP_MOV+60], eax
+    mov  eax, [mobFlee]
+    mov  [rsp+GNP_MOV+64], eax
+    mov  eax, [mobHits]
+    mov  [rsp+GNP_MOV+68], eax
+    mov  eax, [selBlock]
+    mov  [rsp+GNP_TB+0], eax
+    mov  eax, [pExhaust]
+    mov  [rsp+GNP_TB+4], eax
+    mov  eax, [dayFactor]
+    mov  [rsp+GNP_TB+8], eax
+    mov  eax, [burnT]
+    mov  [rsp+GNP_TB+12], eax
+    mov  eax, [rainOn]
+    mov  [rsp+GNP_TB+16], eax
+    ; player at (24.5,45.0,24.5) facing -z, eye at (24.5,46.5,24.5)
+    mov  dword [pX], 0x41C40000
+    mov  dword [pY], 0x42340000      ; 45.0
+    mov  dword [pZ], 0x41C40000
+    mov  dword [pYaw], 0
+    mov  dword [pEyeX], 0x41C40000
+    mov  dword [pEyeY], 0x423A0000   ; 46.5
+    mov  dword [pEyeZ], 0x41C40000
+    mov  dword [mobCount], 1
+    mov  dword [mobType], 1          ; zombie: hit does not set flee
+    mov  dword [mobHp], 10
+    mov  dword [mobFlee], 0
+    mov  dword [selBlock], 17        ; wood pick: base damage 2
+    ; ground hit: 10 -> 8 (no crit)
+    mov  dword [pExhaust], 0
+    mov  dword [pOnGround], 1
+    mov  dword [pVY], 0
+    mov  dword [inWater], 0
+    xor  ecx, ecx
+    call mob_place_front
+    call mob_hit_scan
+    cmp  dword [mobHp], 8
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    cmp  dword [pExhaust], 0x3DCCCCCD ; M221: landed hit adds 0.1 exhaustion
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; falling hit: 10 -> 7 (crit 2+1=3)
+    mov  dword [mobHp], 10
+    mov  dword [pOnGround], 0
+    mov  dword [pVY], 0xBF800000     ; -1.0
+    mov  dword [inWater], 0
+    xor  ecx, ecx
+    call mob_place_front
+    call mob_hit_scan
+    cmp  dword [mobHp], 7
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; falling in water: no crit -> 10 -> 8
+    mov  dword [mobHp], 10
+    mov  dword [pOnGround], 0
+    mov  dword [pVY], 0xBF800000
+    mov  dword [inWater], 1
+    xor  ecx, ecx
+    call mob_place_front
+    call mob_hit_scan
+    cmp  dword [mobHp], 8
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; rising hit (pVY>0): no crit -> 10 -> 8
+    mov  dword [mobHp], 10
+    mov  dword [pOnGround], 0
+    mov  dword [pVY], 0x3F800000     ; +1.0
+    mov  dword [inWater], 0
+    xor  ecx, ecx
+    call mob_place_front
+    call mob_hit_scan
+    cmp  dword [mobHp], 8
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; restore player/mob0/globals and selection
+    mov  eax, [rsp+GNP_MOV+0]
+    mov  [pX], eax
+    mov  eax, [rsp+GNP_MOV+4]
+    mov  [pY], eax
+    mov  eax, [rsp+GNP_MOV+8]
+    mov  [pZ], eax
+    mov  eax, [rsp+GNP_MOV+12]
+    mov  [pYaw], eax
+    mov  eax, [rsp+GNP_MOV+16]
+    mov  [pEyeX], eax
+    mov  eax, [rsp+GNP_MOV+20]
+    mov  [pEyeY], eax
+    mov  eax, [rsp+GNP_MOV+24]
+    mov  [pEyeZ], eax
+    mov  eax, [rsp+GNP_MOV+28]
+    mov  [pOnGround], eax
+    mov  eax, [rsp+GNP_MOV+32]
+    mov  [pVY], eax
+    mov  eax, [rsp+GNP_MOV+36]
+    mov  [inWater], eax
+    mov  eax, [rsp+GNP_MOV+40]
+    mov  [mobCount], eax
+    mov  eax, [rsp+GNP_MOV+44]
+    mov  [mobX], eax
+    mov  eax, [rsp+GNP_MOV+48]
+    mov  [mobY], eax
+    mov  eax, [rsp+GNP_MOV+52]
+    mov  [mobZ], eax
+    mov  eax, [rsp+GNP_MOV+56]
+    mov  [mobHp], eax
+    mov  eax, [rsp+GNP_MOV+60]
+    mov  [mobType], eax
+    mov  eax, [rsp+GNP_MOV+64]
+    mov  [mobFlee], eax
+    mov  eax, [rsp+GNP_MOV+68]
+    mov  [mobHits], eax
+    ; ---- M226 faithful 1.7.10: zombie standing in water does not burn
+    mov  dword [mobCount], 1
+    mov  dword [mobType], 1
+    mov  dword [mobHp], 10
+    mov  dword [mobX], 0x40B00000    ; 5.5
+    mov  dword [mobY], 0x425A0000    ; 54.5
+    mov  dword [mobZ], 0x40B00000
+    mov  ecx, 5
+    mov  edx, 54
+    mov  r8d, 5
+    mov  r9d, 7
+    call world_set_block
+    mov  dword [dayFactor], 0x3F800000 ; full daylight
+    mov  dword [rainOn], 0           ; dry for water/dry comparisons
+    mov  eax, [burnEvery]
+    mov  [burnT], eax
+    xorps xmm0, xmm0
+    call zombie_burn_tick
+    cmp  dword [mobHp], 10           ; in water: no burn damage
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; same zombie in air (remove water) burns one point for this tick
+    mov  ecx, 5
+    mov  edx, 54
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    mov  eax, [burnEvery]
+    mov  [burnT], eax
+    xorps xmm0, xmm0
+    call zombie_burn_tick
+    cmp  dword [mobHp], 9
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M227 faithful 1.7.10: rain extinguishes burning zombie in air
+    mov  dword [mobHp], 10
+    mov  dword [rainOn], 1
+    mov  eax, [burnEvery]
+    mov  [burnT], eax
+    xorps xmm0, xmm0
+    call zombie_burn_tick
+    cmp  dword [mobHp], 10           ; raining: no burn damage in air
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; ---- M228 faithful 1.7.10: opaque roof blocks sunlight; glass does not
+    mov  dword [mobHp], 10
+    mov  dword [rainOn], 0
+    mov  ecx, 5
+    mov  edx, 58
+    mov  r8d, 5
+    mov  r9d, 1
+    call world_set_block
+    mov  dword [dayFactor], 0x3F800000
+    mov  eax, [burnEvery]
+    mov  [burnT], eax
+    xorps xmm0, xmm0
+    call zombie_burn_tick
+    cmp  dword [mobHp], 10           ; stone roof: shaded, no burn damage
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; glass roof lets sunlight through: burns one point
+    mov  ecx, 5
+    mov  edx, 58
+    mov  r8d, 5
+    mov  r9d, 8
+    call world_set_block
+    mov  dword [mobHp], 10
+    mov  eax, [burnEvery]
+    mov  [burnT], eax
+    xorps xmm0, xmm0
+    call zombie_burn_tick
+    cmp  dword [mobHp], 9
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; cleanup roof
+    mov  ecx, 5
+    mov  edx, 58
+    mov  r8d, 5
+    xor  r9d, r9d
+    call world_set_block
+    ; ---- M229 faithful 1.7.10: skeletons also burn in daylight (same rules)
+    mov  dword [mobType], 5          ; MOB_SKELETON
+    mov  dword [mobHp], 10
+    mov  dword [dayFactor], 0x3F800000
+    mov  dword [rainOn], 0
+    mov  eax, [burnEvery]
+    mov  [burnT], eax
+    xorps xmm0, xmm0
+    call zombie_burn_tick
+    cmp  dword [mobHp], 9            ; exposed skeleton loses one hp in daylight
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    ; restore mob0/count again (the M226 water test overwrote them after the
+    ; earlier M216 mob restore)
+    mov  eax, [rsp+GNP_MOV+40]
+    mov  [mobCount], eax
+    mov  eax, [rsp+GNP_MOV+44]
+    mov  [mobX], eax
+    mov  eax, [rsp+GNP_MOV+48]
+    mov  [mobY], eax
+    mov  eax, [rsp+GNP_MOV+52]
+    mov  [mobZ], eax
+    mov  eax, [rsp+GNP_MOV+56]
+    mov  [mobHp], eax
+    mov  eax, [rsp+GNP_MOV+60]
+    mov  [mobType], eax
+    mov  eax, [rsp+GNP_TB+0]
+    mov  [selBlock], eax
+    mov  eax, [rsp+GNP_TB+4]
+    mov  [pExhaust], eax
+    mov  eax, [rsp+GNP_TB+8]
+    mov  [dayFactor], eax
+    mov  eax, [rsp+GNP_TB+12]
+    mov  [burnT], eax
+    mov  eax, [rsp+GNP_TB+16]
+    mov  [rainOn], eax
+    mov  eax, [probeEyeWetSave]      ; M253: restore eyeWet after breath probes
+    mov  [eyeWet], eax
+    cmp  [eyeWet], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [probeSprintSave]      ; M305: restore entry pSprinting after all probes
+    mov  [pSprinting], eax
+    cmp  [pSprinting], eax
+    sete al
+    movzx eax, al
+    and  ebx, eax
+
+    ; ================= single unified restore tail ==========================
+.gnp_restore:
+    cld
+    lea  rsi, [rsp+CHP_CHATBUF]
+    lea  rdi, [chatBuf]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_CMDTOK]
+    lea  rdi, [cmdTok]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [rsp+CHP_CHATLINES]
+    lea  rdi, [chatLines]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_HISTBUF]
+    lea  rdi, [chatHistBuf]
+    mov  ecx, CHATHIST_N*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_HISTDRAFT]
+    lea  rdi, [chatHistDraft]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+GNP_BAG]
+    lea  rdi, [hotbar]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [rsp+GNP_BAG_CNT]
+    lea  rdi, [hotbarCount]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [rsp+GNP_BAG_DUR]
+    lea  rdi, [hotbarDur]
+    mov  ecx, 24
+    rep  movsb
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.gnp_rest_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rsp + CHP_SNAP + rcx*4]
+    mov  [rdx], eax
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .gnp_rest_dw
+    mov  rax, [rsp+CHP_TOASTSTR]
+    mov  [toastStr], rax
+    lea  rsi, [rsp+GNP_GB]
+    lea  rdi, [toastBuf]
+    mov  ecx, 48
+    rep  movsb
+    ; ---- verify restored state
+    lea  rcx, [chatBuf]
+    lea  rdx, [rsp+CHP_CHATBUF]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [cmdTok]
+    lea  rdx, [rsp+CHP_CMDTOK]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatLines]
+    lea  rdx, [rsp+CHP_CHATLINES]
+    mov  r8d, CHATMAX*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatHistBuf]
+    lea  rdx, [rsp+CHP_HISTBUF]
+    mov  r8d, CHATHIST_N*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatHistDraft]
+    lea  rdx, [rsp+CHP_HISTDRAFT]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [hotbar]
+    lea  rdx, [rsp+GNP_BAG]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [hotbarCount]
+    lea  rdx, [rsp+GNP_BAG_CNT]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [hotbarDur]
+    lea  rdx, [rsp+GNP_BAG_DUR]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.gnp_chk_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rdx]
+    cmp  eax, [rsp + CHP_SNAP + rcx*4]
+    jne  .gnp_fail_after
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .gnp_chk_dw
+    mov  rax, [toastStr]
+    cmp  rax, [rsp+CHP_TOASTSTR]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    lea  rcx, [toastBuf]
+    lea  rdx, [rsp+GNP_GB]
+    mov  r8d, 48
+    call rp_memeq
+    and  ebx, eax
+    jmp  .gnp_store
+.gnp_fail_after:
+    xor  ebx, ebx
+.gnp_store:
+    mov  [giveNameProof], ebx
+    add  rsp, CHP_FRAME
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; ===========================================================================
+; M146 timefreeze_probe - isolated closure probe for /time freeze / resume.
+;   Playtest frame 20 after givename_probe.  Reuses the 45-dword CHP snapshot
+;   + toastStr + five chat byte arrays; sentinels dayTime=0.28f, dayRate=0.01f,
+;   weatherForce=2.  freeze sets dayRate=0, resume restores 0.008f bits,
+;   dayTime/weatherForce untouched; mixed case/trailing spaces/prefix leniency
+;   inherited; day/numeric still set dayTime while frozen without thawing;
+;   malformed near-names return szChatHelp with all three sentinels intact.
+; ===========================================================================
+%macro TF_CMD 1
+    mov  eax, [chatCount]
+    mov  [rsp+CHP_TMP0], eax
+    lea  rcx, [%1]
+    call chat_exec
+    CHP_EAX_IS 1
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+CHP_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    CHP_CHK [chatHold], 600
+%endmacro
+
+%macro TF_BAD 1
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD %1
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+%endmacro
+
+timefreeze_probe:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, CHP_FRAME
+    cld
+    mov  dword [timeFreezeProof], 0
+    mov  ebx, 1
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.tf_snap_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rdx]
+    mov  [rsp + CHP_SNAP + rcx*4], eax
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .tf_snap_dw
+    mov  rax, [toastStr]
+    mov  [rsp+CHP_TOASTSTR], rax
+    lea  rsi, [chatBuf]
+    lea  rdi, [rsp+CHP_CHATBUF]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [cmdTok]
+    lea  rdi, [rsp+CHP_CMDTOK]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [chatLines]
+    lea  rdi, [rsp+CHP_CHATLINES]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [chatHistBuf]
+    lea  rdi, [rsp+CHP_HISTBUF]
+    mov  ecx, CHATHIST_N*CHATLEN
+    rep  movsb
+    lea  rsi, [chatHistDraft]
+    lea  rdi, [rsp+CHP_HISTDRAFT]
+    mov  ecx, CHATLEN
+    rep  movsb
+
+    mov  dword [dayTime], 0x3E8F5C29     ; 0.28f sentinel
+    mov  dword [dayRate], 0x3C23D70A     ; 0.01f sentinel
+    mov  dword [weatherForce], 2
+    ; ---- freeze keeps dayTime/weatherForce, zeroes dayRate
+    TF_CMD tfFreeze
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayRate], 0
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfFreezeMixed
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayRate], 0
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [weatherForce], 2
+    ; ---- resume restores default 0.008f bits, touches nothing else
+    TF_CMD tfResume
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayRate], 0x3C03126F
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfResumeMixed
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayRate], 0x3C03126F
+    CHP_CHK [dayTime], 0x3E8F5C29
+    ; ---- prefix leniency /timefreeze and /timeresume
+    TF_CMD tfFreezePrefix
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayRate], 0
+    TF_CMD tfResumePrefix
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayRate], 0x3C03126F
+    ; ---- M150 sunrise/sunset aliases: only dayTime changes
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfSunrise
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfSunriseCaps
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    TF_CMD tfSunset
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfSunsetLower
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M152 midday alias = noon 0.25, only dayTime changes
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfMidday
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3E800000
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfMiddayCaps
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3E800000
+    CHP_CHK [dayRate], 0x3C23D70A
+    TF_CMD tfBadMiddayX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E800000
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M158 sunup=0.0 / sundown=0.5 synonyms
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfSunup
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfSunupCaps
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    TF_CMD tfSundown
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfSundownLower
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadSunupX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    TF_CMD tfBadSundownX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M161 morning=dawn 0.0 / evening=dusk 0.5
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfMorning
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfEvening
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadMorningX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M162 daybreak = dawn 0.0 (8-letter alias beside midnight)
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfDaybreak
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadDaybreakX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M184 twilight=dusk 0.5 / noontime=noon 0.25 (8-letter aliases)
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfTwilight
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    TF_CMD tfNoontime
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3E800000
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M187 dawning=dawn 0.0 / eventide=dusk 0.5
+    TF_CMD tfDawning
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfEventide
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M199 nightfall (9 letters) -> night 0.75
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfNightfall
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F400000
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadNightfallX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadNightfallY
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- M203 evenfall (8 letters) -> dusk 0.50
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    mov  dword [weatherForce], 2
+    TF_CMD tfEvenfall
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0x3C23D70A
+    CHP_CHK [weatherForce], 2
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadEvenfallX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadTwilightX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; M192: bad suffixes near the new aliases still print help, zero change
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadDawningX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    mov  dword [dayTime], 0x3E8F5C29
+    TF_CMD tfBadEventideX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- malformed sunrise/sunset forms keep sentinels and print help
+    mov  dword [dayTime], 0x3E8F5C29
+    mov  dword [dayRate], 0x3C23D70A
+    TF_CMD tfBadSunriseX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    TF_CMD tfBadSunsetX
+    CHP_LASTLINE_EQ szChatHelp
+    CHP_CHK [dayTime], 0x3E8F5C29
+    CHP_CHK [dayRate], 0x3C23D70A
+    ; ---- while frozen, aliases/numbers still set dayTime but stay frozen
+    TF_CMD tfFreeze
+    CHP_CHK [dayRate], 0
+    TF_CMD tfDayFrozen
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3E800000
+    CHP_CHK [dayRate], 0
+    ; M201: nine-letter nightfall while frozen writes dayTime only
+    TF_CMD tfNightfall
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F400000
+    CHP_CHK [dayRate], 0
+    ; M204: eight-letter evenfall while frozen writes dayTime only
+    TF_CMD tfEvenfall
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3F000000
+    CHP_CHK [dayRate], 0
+    TF_CMD tfNumFrozen
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3D4CCCCD
+    CHP_CHK [dayRate], 0
+    TF_CMD tfResume
+    CHP_LASTLINE_EQ szChatTime
+    CHP_CHK [dayTime], 0x3D4CCCCD
+    CHP_CHK [dayRate], 0x3C03126F
+    ; ---- malformed near-names: help line, sentinels bit-identical
+    TF_BAD tfBadFreezeX
+    TF_BAD tfBadFreezeLong
+    TF_BAD tfBadResumeSpace
+    TF_BAD tfBadFrozen
+    TF_BAD tfBadResume1
+    TF_BAD tfBadFreeze1
+    TF_BAD tfBadFreezeDash
+    TF_BAD tfBadResumeCase
+
+    ; ================= single unified restore tail ==========================
+.tf_restore:
+    cld
+    lea  rsi, [rsp+CHP_CHATBUF]
+    lea  rdi, [chatBuf]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_CMDTOK]
+    lea  rdi, [cmdTok]
+    mov  ecx, 24
+    rep  movsb
+    lea  rsi, [rsp+CHP_CHATLINES]
+    lea  rdi, [chatLines]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_HISTBUF]
+    lea  rdi, [chatHistBuf]
+    mov  ecx, CHATHIST_N*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+CHP_HISTDRAFT]
+    lea  rdi, [chatHistDraft]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.tf_rest_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rsp + CHP_SNAP + rcx*4]
+    mov  [rdx], eax
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .tf_rest_dw
+    mov  rax, [rsp+CHP_TOASTSTR]
+    mov  [toastStr], rax
+    lea  rcx, [chatBuf]
+    lea  rdx, [rsp+CHP_CHATBUF]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [cmdTok]
+    lea  rdx, [rsp+CHP_CMDTOK]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatLines]
+    lea  rdx, [rsp+CHP_CHATLINES]
+    mov  r8d, CHATMAX*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatHistBuf]
+    lea  rdx, [rsp+CHP_HISTBUF]
+    mov  r8d, CHATHIST_N*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatHistDraft]
+    lea  rdx, [rsp+CHP_HISTDRAFT]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  r10, [chpSnapAddrs]
+    xor  ecx, ecx
+.tf_chk_dw:
+    mov  rdx, [r10 + rcx*8]
+    mov  eax, [rdx]
+    cmp  eax, [rsp + CHP_SNAP + rcx*4]
+    jne  .tf_fail_after
+    inc  ecx
+    cmp  ecx, CHP_DWORDS_N
+    jb   .tf_chk_dw
+    mov  rax, [toastStr]
+    cmp  rax, [rsp+CHP_TOASTSTR]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    jmp  .tf_store
+.tf_fail_after:
+    xor  ebx, ebx
+.tf_store:
+    mov  [timeFreezeProof], ebx
+    add  rsp, CHP_FRAME
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; ===========================================================================
+; M147 weathernatural_probe - isolated closure probe for /weather natural.
+;   Playtest frame 20 after timefreeze_probe.  Snapshot/restore the full
+;   weather runtime + chat scrollback/input scratch (same fields as M126).
+;   A) forced rain then /weather natural -> force 0, reply WEATHER NATURAL.
+;   B) mixed-case/trailing spaces and forced clear/snow -> force 0; repeated
+;      natural is idempotent, chatCount+1/hold600 each.
+;   C) with force 0 the real rain_tick/snow_tick follow natural dayTime
+;      windows: 0.16 rain wet/snow dry; 0.30 both dry; 0.47 rain dry/snow wet.
+;   D) eight malformed near-"natural" forms -> NEEDS line, force and weather
+;      clocks untouched, chatCount+1/hold600.
+; ===========================================================================
+%define WN_FORCE       32
+%define WN_RAINON      36
+%define WN_RAINT       40
+%define WN_RAINFADE    44
+%define WN_LIGHTNING   48
+%define WN_RAINFREEZE  52
+%define WN_SNOWON      56
+%define WN_SNOWT       60
+%define WN_SNOWFADE    64
+%define WN_SFX         68
+%define WN_DAYTIME     72
+%define WN_CHATCOUNT   76
+%define WN_CHATHOLD    80
+%define WN_CHATLEN     84
+%define WN_CHATOPEN    88
+%define WN_CHATPREV    92
+%define WN_TMP0        96
+%define WN_CHATBUF     176
+%define WN_CMDTOK      248
+%define WN_CHATLINES   272
+
+%macro WN_AND_EQ 2
+    cmp  dword [%1], %2
+    sete al
+    movzx eax, al
+    and  ebx, eax
+%endmacro
+
+%macro WN_CMD 1
+    mov  eax, [chatCount]
+    mov  [rsp+WN_TMP0], eax
+    lea  rcx, [%1]
+    call chat_exec
+    cmp  eax, 1
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    mov  eax, [chatCount]
+    mov  ecx, [rsp+WN_TMP0]
+    inc  ecx
+    cmp  eax, ecx
+    sete al
+    movzx eax, al
+    and  ebx, eax
+    WN_AND_EQ chatHold, 600
+%endmacro
+
+%macro WN_REPLY 1
+    call summon_last_line_ptr
+    mov  rcx, rax
+    lea  rdx, [%1]
+    call summon_streq
+    and  ebx, eax
+%endmacro
+
+%macro WN_BAD 1
+    mov  dword [weatherForce], 2
+    mov  dword [rainOn], 0x11111111
+    mov  dword [rainT], 0x22222222
+    mov  dword [snowOn], 0x33333333
+    mov  dword [snowT], 0x44444444
+    WN_CMD %1
+    WN_REPLY szChatWeatherNeeds
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ rainOn, 0x11111111
+    WN_AND_EQ rainT, 0x22222222
+    WN_AND_EQ snowOn, 0x33333333
+    WN_AND_EQ snowT, 0x44444444
+%endmacro
+
+%macro WN_VER 2
+    mov  eax, [%1]
+    cmp  eax, [rsp+%2]
+    sete al
+    movzx eax, al
+    and  ebx, eax
+%endmacro
+
+weathernatural_probe:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, 568
+    cld
+    mov  dword [weatherNaturalProof], 0
+    mov  ebx, 1
+    ; ---- snapshot weather globals and chat state
+    mov  eax, [weatherForce]
+    mov  [rsp+WN_FORCE], eax
+    mov  eax, [weatherForceT]
+    mov  [rsp+100], eax              ; M149 review: preserve timed override
+    mov  eax, [rainOn]
+    mov  [rsp+WN_RAINON], eax
+    mov  eax, [rainT]
+    mov  [rsp+WN_RAINT], eax
+    mov  eax, [rainFade]
+    mov  [rsp+WN_RAINFADE], eax
+    mov  eax, [lightning]
+    mov  [rsp+WN_LIGHTNING], eax
+    mov  eax, [rainFreeze]
+    mov  [rsp+WN_RAINFREEZE], eax
+    mov  eax, [snowOn]
+    mov  [rsp+WN_SNOWON], eax
+    mov  eax, [snowT]
+    mov  [rsp+WN_SNOWT], eax
+    mov  eax, [snowFade]
+    mov  [rsp+WN_SNOWFADE], eax
+    mov  eax, [sfxPlays]
+    mov  [rsp+WN_SFX], eax
+    mov  eax, [dayTime]
+    mov  [rsp+WN_DAYTIME], eax
+    lea  rsi, [chatLines]
+    lea  rdi, [rsp+WN_CHATLINES]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [chatBuf]
+    lea  rdi, [rsp+WN_CHATBUF]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [cmdTok]
+    lea  rdi, [rsp+WN_CMDTOK]
+    mov  ecx, 24
+    rep  movsb
+    mov  eax, [chatCount]
+    mov  [rsp+WN_CHATCOUNT], eax
+    mov  eax, [chatHold]
+    mov  [rsp+WN_CHATHOLD], eax
+    mov  eax, [chatLen]
+    mov  [rsp+WN_CHATLEN], eax
+    mov  eax, [chatOpen]
+    mov  [rsp+WN_CHATOPEN], eax
+    mov  eax, [chatPrev]
+    mov  [rsp+WN_CHATPREV], eax
+
+    ; ================= A) forced rain -> natural ===========================
+    mov  dword [weatherForce], 3
+    WN_CMD szProbeWeatherRain
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_CMD szWnNatural
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+
+    ; ================= B) mixed case / forced clear+snow / repeated ========
+    mov  dword [weatherForce], 3
+    WN_CMD szWnNaturalCaps
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+    mov  dword [weatherForce], 1
+    WN_CMD szWnNatural
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+    WN_CMD szWnNatural
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+
+    ; ================= B2) M151 auto alias -> natural ======================
+    mov  dword [weatherForce], 3
+    WN_CMD szWnAuto
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+    mov  dword [weatherForce], 1
+    WN_CMD szWnAutoCaps
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+
+    ; ================= B3) M153 off alias -> natural =======================
+    mov  dword [weatherForce], 3
+    WN_CMD szWnOff
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+    mov  dword [weatherForce], 1
+    WN_CMD szWnOffCaps
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+
+    ; ================= B4) M154 none alias -> natural ======================
+    mov  dword [weatherForce], 2
+    WN_CMD szWnNone
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+    mov  dword [weatherForce], 3
+    WN_CMD szWnNoneCaps
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+
+    ; ================= C) real ticks in natural mode =======================
+    mov  dword [weatherForce], 3
+    WN_CMD szWnNatural
+    WN_AND_EQ weatherForce, 0
+    ; C1 rain window dayTime 0.16: rain wet, snow dry
+    mov  dword [dayTime], 0x3E23D70A
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [lightning], 0
+    mov  dword [rainFreeze], 1
+    mov  dword [snowOn], 0
+    mov  dword [snowT], 0
+    mov  dword [snowFade], 0
+    movss xmm0, [rainDt]
+    call rain_tick
+    movss xmm0, [snowDt]
+    call snow_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ rainOn, 1
+    WN_AND_EQ snowOn, 0
+    ; C2 dry zone dayTime 0.30: both dry
+    mov  dword [dayTime], 0x3E99999A
+    mov  dword [rainFreeze], 0
+    mov  dword [rainT], 0
+    mov  dword [rainOn], 1
+    mov  dword [snowOn], 1
+    mov  dword [snowT], 0
+    movss xmm0, [rainDt]
+    call rain_tick
+    movss xmm0, [snowDt]
+    call snow_tick
+    WN_AND_EQ rainOn, 0
+    WN_AND_EQ snowOn, 0
+    WN_AND_EQ lightning, 0
+    ; C3 snow window dayTime 0.47: snow wet, rain dry
+    mov  dword [dayTime], 0x3EF0A3D7
+    mov  dword [snowT], 0
+    mov  dword [snowFade], 0
+    mov  dword [snowOn], 0
+    mov  dword [rainOn], 1
+    movss xmm0, [rainDt]
+    call rain_tick
+    movss xmm0, [snowDt]
+    call snow_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ rainOn, 0
+    WN_AND_EQ snowOn, 1
+
+    ; ================= D) malformed near-"natural" forms ===================
+    WN_BAD szWnBadX
+    WN_BAD szWnBadLong
+    WN_BAD szWnBadShort
+    WN_BAD szWnBadDigit
+    WN_BAD szWnBadUpperX
+    WN_BAD szWnBadMulti
+    WN_BAD szWnBadNum
+    WN_BAD szWnBadJoin
+    WN_BAD szWnAuto1
+    WN_BAD szWnOff1
+    WN_BAD szWnNone1
+
+    ; ================= single unified restore tail =========================
+.wn_restore:
+    cld
+    mov  eax, [rsp+WN_FORCE]
+    mov  [weatherForce], eax
+    mov  eax, [rsp+100]
+    mov  [weatherForceT], eax
+    mov  eax, [rsp+WN_RAINON]
+    mov  [rainOn], eax
+    mov  eax, [rsp+WN_RAINT]
+    mov  [rainT], eax
+    mov  eax, [rsp+WN_RAINFADE]
+    mov  [rainFade], eax
+    mov  eax, [rsp+WN_LIGHTNING]
+    mov  [lightning], eax
+    mov  eax, [rsp+WN_RAINFREEZE]
+    mov  [rainFreeze], eax
+    mov  eax, [rsp+WN_SNOWON]
+    mov  [snowOn], eax
+    mov  eax, [rsp+WN_SNOWT]
+    mov  [snowT], eax
+    mov  eax, [rsp+WN_SNOWFADE]
+    mov  [snowFade], eax
+    mov  eax, [rsp+WN_SFX]
+    mov  [sfxPlays], eax
+    mov  eax, [rsp+WN_DAYTIME]
+    mov  [dayTime], eax
+    mov  eax, [rsp+WN_CHATCOUNT]
+    mov  [chatCount], eax
+    mov  eax, [rsp+WN_CHATHOLD]
+    mov  [chatHold], eax
+    mov  eax, [rsp+WN_CHATLEN]
+    mov  [chatLen], eax
+    mov  eax, [rsp+WN_CHATOPEN]
+    mov  [chatOpen], eax
+    mov  eax, [rsp+WN_CHATPREV]
+    mov  [chatPrev], eax
+    lea  rsi, [rsp+WN_CHATLINES]
+    lea  rdi, [chatLines]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+WN_CHATBUF]
+    lea  rdi, [chatBuf]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+WN_CMDTOK]
+    lea  rdi, [cmdTok]
+    mov  ecx, 24
+    rep  movsb
+    ; ---- verify restore
+    lea  rcx, [chatLines]
+    lea  rdx, [rsp+WN_CHATLINES]
+    mov  r8d, CHATMAX*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatBuf]
+    lea  rdx, [rsp+WN_CHATBUF]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [cmdTok]
+    lea  rdx, [rsp+WN_CMDTOK]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    WN_VER weatherForce, WN_FORCE
+    WN_VER weatherForceT, 100
+    WN_VER rainOn, WN_RAINON
+    WN_VER rainT, WN_RAINT
+    WN_VER rainFade, WN_RAINFADE
+    WN_VER lightning, WN_LIGHTNING
+    WN_VER rainFreeze, WN_RAINFREEZE
+    WN_VER snowOn, WN_SNOWON
+    WN_VER snowT, WN_SNOWT
+    WN_VER snowFade, WN_SNOWFADE
+    WN_VER sfxPlays, WN_SFX
+    WN_VER dayTime, WN_DAYTIME
+    WN_VER chatCount, WN_CHATCOUNT
+    WN_VER chatHold, WN_CHATHOLD
+    WN_VER chatLen, WN_CHATLEN
+    WN_VER chatOpen, WN_CHATOPEN
+    WN_VER chatPrev, WN_CHATPREV
+    mov  [weatherNaturalProof], ebx
+    add  rsp, 568
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
+; ===========================================================================
+; M149 weathertimed_probe - isolated closure probe for timed /weather.
+;   /weather <clear|rain|snow> <seconds> sets weatherForceT float seconds
+;   (1..3600, strict final token); rain_tick subtracts dt and at <=0 clears
+;   both timer and force to natural before its normal branch.  Untimed
+;   commands and /weather natural clear any pending timer.  Snapshot/restore
+;   uses the same WN layout plus weatherForceT at WT_TIMER.
+; ===========================================================================
+%define WT_TIMER 100
+
+%macro WNT_BAD 1
+    mov  dword [weatherForce], 2
+    mov  dword [weatherForceT], 0x40A00000
+    mov  dword [rainOn], 0x11111111
+    mov  dword [rainT], 0x22222222
+    mov  dword [snowOn], 0x33333333
+    mov  dword [snowT], 0x44444444
+    WN_CMD %1
+    WN_REPLY szChatWeatherNeeds
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40A00000
+    WN_AND_EQ rainOn, 0x11111111
+    WN_AND_EQ rainT, 0x22222222
+    WN_AND_EQ snowOn, 0x33333333
+    WN_AND_EQ snowT, 0x44444444
+%endmacro
+
+weathertimed_probe:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, 568
+    cld
+    mov  dword [weatherTimedProof], 0
+    mov  ebx, 1
+    mov  eax, [weatherForce]
+    mov  [rsp+WN_FORCE], eax
+    mov  eax, [weatherForceT]
+    mov  [rsp+WT_TIMER], eax
+    mov  eax, [rainOn]
+    mov  [rsp+WN_RAINON], eax
+    mov  eax, [rainT]
+    mov  [rsp+WN_RAINT], eax
+    mov  eax, [rainFade]
+    mov  [rsp+WN_RAINFADE], eax
+    mov  eax, [lightning]
+    mov  [rsp+WN_LIGHTNING], eax
+    mov  eax, [rainFreeze]
+    mov  [rsp+WN_RAINFREEZE], eax
+    mov  eax, [snowOn]
+    mov  [rsp+WN_SNOWON], eax
+    mov  eax, [snowT]
+    mov  [rsp+WN_SNOWT], eax
+    mov  eax, [snowFade]
+    mov  [rsp+WN_SNOWFADE], eax
+    mov  eax, [sfxPlays]
+    mov  [rsp+WN_SFX], eax
+    mov  eax, [dayTime]
+    mov  [rsp+WN_DAYTIME], eax
+    lea  rsi, [chatLines]
+    lea  rdi, [rsp+WN_CHATLINES]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [chatBuf]
+    lea  rdi, [rsp+WN_CHATBUF]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [cmdTok]
+    lea  rdi, [rsp+WN_CMDTOK]
+    mov  ecx, 24
+    rep  movsb
+    mov  eax, [chatCount]
+    mov  [rsp+WN_CHATCOUNT], eax
+    mov  eax, [chatHold]
+    mov  [rsp+WN_CHATHOLD], eax
+    mov  eax, [chatLen]
+    mov  [rsp+WN_CHATLEN], eax
+    mov  eax, [chatOpen]
+    mov  [rsp+WN_CHATOPEN], eax
+    mov  eax, [chatPrev]
+    mov  [rsp+WN_CHATPREV], eax
+
+    ; ================= A) timed command sets force + float seconds =========
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    WN_CMD szWtRain5
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40A00000     ; 5.0f
+    ; untimed clear clears the pending countdown
+    WN_CMD szWtClear
+    WN_REPLY szWeatherClearReply
+    WN_AND_EQ weatherForce, 1
+    WN_AND_EQ weatherForceT, 0
+    ; timed snow 1
+    WN_CMD szWtSnowHalf
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x3F800000     ; 1.0f
+    ; M155 untimed sunny/rainy/snowy aliases
+    WN_CMD szWtSunny
+    WN_REPLY szWeatherClearReply
+    WN_AND_EQ weatherForce, 1
+    WN_AND_EQ weatherForceT, 0
+    WN_CMD szWtRainy
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0
+    WN_CMD szWtSnowy
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0
+    ; M156 timed variants of the sunny/rainy/snowy aliases
+    WN_CMD szWtSunny2
+    WN_REPLY szWeatherClearReply
+    WN_AND_EQ weatherForce, 1
+    WN_AND_EQ weatherForceT, 0x40000000
+    WN_CMD szWtRainy2
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40000000
+    WN_CMD szWtSnowy2
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x40000000
+    ; M170 storm alias = rain force2 / WEATHER RAIN, timed allowed
+    WN_CMD szWtStorm
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0
+    WN_CMD szWtStorm2
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40000000
+    ; M188 hail alias = snow force3 / WEATHER SNOW, timed allowed
+    WN_CMD szWtHail
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0
+    WN_CMD szWtHail2
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x40000000
+    ; ---- M157: timed aliases share the real countdown/expiry path
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    WN_CMD szWtRainy2
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40000000
+    mov  dword [dayTime], 0x3E8F5C29        ; 0.28f natural dry
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [lightning], 0
+    mov  dword [rainFreeze], 1
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x3F800000     ; 1.0f
+    WN_AND_EQ rainOn, 1
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 0
+    ; rainy 2 expired to natural dry; sunny 2 at natural rain window clears
+    ; first, then on expiry the same natural window turns wet again.
+    mov  dword [dayTime], 0x3E23D70A        ; 0.16f natural rain window
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [lightning], 0
+    mov  dword [rainFreeze], 1
+    WN_CMD szWtSunny2
+    WN_REPLY szWeatherClearReply
+    WN_AND_EQ weatherForce, 1
+    WN_AND_EQ weatherForceT, 0x40000000
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 1
+    WN_AND_EQ weatherForceT, 0x3F800000
+    WN_AND_EQ rainOn, 0
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 1
+
+    ; ---- M174: storm 2 shares real countdown/expiry; natural dry after two ticks
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    mov  dword [dayTime], 0x3E8F5C29        ; 0.28f natural dry
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [lightning], 0
+    mov  dword [rainFreeze], 1
+    WN_CMD szWtStorm2
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40000000
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x3F800000     ; 1.0f
+    WN_AND_EQ rainOn, 1
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 0
+
+    ; ---- M190: hail 2 (force3/snow) shares real countdown/expiry
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    mov  dword [dayTime], 0x3E8F5C29        ; 0.28f natural dry
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [lightning], 0
+    mov  dword [rainFreeze], 1
+    WN_CMD szWtHail2
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x40000000
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x3F800000     ; 1.0f
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+
+    ; ================= B) malformed durations: no state change =============
+    WNT_BAD szWtBadDec
+    WNT_BAD szWtBadZero
+    WNT_BAD szWtBadBig
+    WNT_BAD szWtBadNeg
+    WNT_BAD szWtBadJunk
+    WNT_BAD szWtBadExtra
+    WNT_BAD szWtBadTwo
+    WNT_BAD szWnBadNum                       ; /weather natural 1
+    WNT_BAD szWtBadAuto                      ; /weather auto 1
+    WNT_BAD szWtBadOff                       ; /weather off 1
+    WNT_BAD szWtBadNone                      ; /weather none 1
+    WNT_BAD szWtBadStormZero                 ; /weather storm 0
+    WNT_BAD szWtBadStormNeg                  ; /weather storm -1
+    WNT_BAD szWtBadStormJunk                 ; /weather storm 10x
+    WNT_BAD szWtBadHailZero                  ; /weather hail 0
+    WNT_BAD szWtBadHailNeg                   ; /weather hail -1
+    WNT_BAD szWtBadHailJunk                  ; /weather hail 10x
+
+    ; ================= C) rain_tick countdown and natural fallback =========
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    WN_CMD szWtRain2
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x40000000     ; 2.0f
+    mov  dword [dayTime], 0x3E8F5C29        ; 0.28f natural dry
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [lightning], 0
+    mov  dword [rainFreeze], 1
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 2
+    WN_AND_EQ weatherForceT, 0x3F800000     ; 1.0f
+    WN_AND_EQ rainOn, 1
+    WN_AND_EQ rainFade, 0x3F800000
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0                ; expired -> natural
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 0                      ; 0.28 dry
+    ; repeated natural tick does not revive timer
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    ; ---- timed snow 1 expires after two 0.5 ticks; dayTime 0.30 dry both
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    WN_CMD szWtSnow05
+    WN_REPLY szWeatherSnowReply
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x3F800000
+    mov  dword [dayTime], 0x3E99999A        ; 0.30f
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFade], 0
+    mov  dword [snowOn], 0
+    mov  dword [snowT], 0
+    mov  dword [snowFade], 0
+    mov  dword [rainFreeze], 0
+    movss xmm0, [wtDtHalf]
+    call rain_tick
+    movss xmm0, [wtDtHalf]
+    call snow_tick
+    WN_AND_EQ weatherForce, 3
+    WN_AND_EQ weatherForceT, 0x3F000000     ; 0.5f
+    WN_AND_EQ rainOn, 0
+    WN_AND_EQ snowOn, 1
+    movss xmm0, [wtDtHalf]
+    call rain_tick
+    movss xmm0, [wtDtHalf]
+    call snow_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 0
+    WN_AND_EQ snowOn, 0                     ; natural 0.30 dry
+
+    ; ================= D) untimed clear cancels countdown ==================
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    WN_CMD szWtRain10
+    WN_REPLY szWeatherRainReply
+    WN_AND_EQ weatherForceT, 0x41200000     ; 10.0f
+    WN_CMD szWtClear
+    WN_REPLY szWeatherClearReply
+    WN_AND_EQ weatherForce, 1
+    WN_AND_EQ weatherForceT, 0
+    mov  dword [dayTime], 0x3E23D70A        ; 0.16 inside natural rain window
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFreeze], 1
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 1                ; still clear, timer not stale
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 0
+    ; natural cancels countdown and natural rain works immediately
+    mov  dword [weatherForce], 0
+    mov  dword [weatherForceT], 0
+    WN_CMD szWtRain10
+    WN_AND_EQ weatherForceT, 0x41200000
+    WN_CMD szWnNatural
+    WN_REPLY szWeatherNaturalReply
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    mov  dword [dayTime], 0x3E23D70A
+    mov  dword [rainOn], 0
+    mov  dword [rainT], 0
+    mov  dword [rainFreeze], 1
+    movss xmm0, [wtDtOne]
+    call rain_tick
+    WN_AND_EQ weatherForce, 0
+    WN_AND_EQ weatherForceT, 0
+    WN_AND_EQ rainOn, 1
+
+    ; ================= single unified restore tail =========================
+.wt_restore:
+    cld
+    mov  eax, [rsp+WN_FORCE]
+    mov  [weatherForce], eax
+    mov  eax, [rsp+WT_TIMER]
+    mov  [weatherForceT], eax
+    mov  eax, [rsp+WN_RAINON]
+    mov  [rainOn], eax
+    mov  eax, [rsp+WN_RAINT]
+    mov  [rainT], eax
+    mov  eax, [rsp+WN_RAINFADE]
+    mov  [rainFade], eax
+    mov  eax, [rsp+WN_LIGHTNING]
+    mov  [lightning], eax
+    mov  eax, [rsp+WN_RAINFREEZE]
+    mov  [rainFreeze], eax
+    mov  eax, [rsp+WN_SNOWON]
+    mov  [snowOn], eax
+    mov  eax, [rsp+WN_SNOWT]
+    mov  [snowT], eax
+    mov  eax, [rsp+WN_SNOWFADE]
+    mov  [snowFade], eax
+    mov  eax, [rsp+WN_SFX]
+    mov  [sfxPlays], eax
+    mov  eax, [rsp+WN_DAYTIME]
+    mov  [dayTime], eax
+    mov  eax, [rsp+WN_CHATCOUNT]
+    mov  [chatCount], eax
+    mov  eax, [rsp+WN_CHATHOLD]
+    mov  [chatHold], eax
+    mov  eax, [rsp+WN_CHATLEN]
+    mov  [chatLen], eax
+    mov  eax, [rsp+WN_CHATOPEN]
+    mov  [chatOpen], eax
+    mov  eax, [rsp+WN_CHATPREV]
+    mov  [chatPrev], eax
+    lea  rsi, [rsp+WN_CHATLINES]
+    lea  rdi, [chatLines]
+    mov  ecx, CHATMAX*CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+WN_CHATBUF]
+    lea  rdi, [chatBuf]
+    mov  ecx, CHATLEN
+    rep  movsb
+    lea  rsi, [rsp+WN_CMDTOK]
+    lea  rdi, [cmdTok]
+    mov  ecx, 24
+    rep  movsb
+    lea  rcx, [chatLines]
+    lea  rdx, [rsp+WN_CHATLINES]
+    mov  r8d, CHATMAX*CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [chatBuf]
+    lea  rdx, [rsp+WN_CHATBUF]
+    mov  r8d, CHATLEN
+    call rp_memeq
+    and  ebx, eax
+    lea  rcx, [cmdTok]
+    lea  rdx, [rsp+WN_CMDTOK]
+    mov  r8d, 24
+    call rp_memeq
+    and  ebx, eax
+    WN_VER weatherForce, WN_FORCE
+    WN_VER weatherForceT, WT_TIMER
+    WN_VER rainOn, WN_RAINON
+    WN_VER rainT, WN_RAINT
+    WN_VER rainFade, WN_RAINFADE
+    WN_VER lightning, WN_LIGHTNING
+    WN_VER rainFreeze, WN_RAINFREEZE
+    WN_VER snowOn, WN_SNOWON
+    WN_VER snowT, WN_SNOWT
+    WN_VER snowFade, WN_SNOWFADE
+    WN_VER sfxPlays, WN_SFX
+    WN_VER dayTime, WN_DAYTIME
+    WN_VER chatCount, WN_CHATCOUNT
+    WN_VER chatHold, WN_CHATHOLD
+    WN_VER chatLen, WN_CHATLEN
+    WN_VER chatOpen, WN_CHATOPEN
+    WN_VER chatPrev, WN_CHATPREV
+    mov  [weatherTimedProof], ebx
+    add  rsp, 568
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
     pop  rbx
     ret
 
@@ -17501,6 +22495,18 @@ mine_step:
     jbe  .mt_nomine
     movss xmm1, [mineDt]
     divss xmm1, xmm0
+    ; M249/M251 faithful 1.7.10: mining underwater (no Aqua Affinity) is 5x
+    ; slower; vanilla isInsideOfMaterial(water) tests the eye cell (eyeWet).
+    cmp  dword [eyeWet], 0
+    je   .mt_check_air
+    mulss xmm1, [mineWaterMul]      ; 0.2
+.mt_check_air:
+    ; M250 faithful 1.7.10: mining while not on the ground is also 5x slower
+    ; (stacks multiplicatively with the underwater penalty: 0.04 if both).
+    cmp  dword [pOnGround], 0
+    jne  .mt_speed_ready
+    mulss xmm1, [mineWaterMul]      ; 0.2
+.mt_speed_ready:
     movss xmm0, [mineProg]
     addss xmm0, xmm1
     comiss xmm0, [one]
@@ -18486,30 +23492,324 @@ settle_world:
     ret
 
 ; ---------------------------------------------------------------------------
-; regen_step - XMM0 = dt seconds. The player heals one point every 1.5 s while
-;   alive and below 20 health. player_hurt resets regenT, so a bite or a fall
-;   always restarts the timer. (M41)
+; regen_step - M222 vanilla 1.7.10 natural regeneration. XMM0 = dt seconds.
+;   Alive, health<20, food>=18 required.
+;   Fast path: food>=20 AND saturation>0 -> every 0.5 s heal 1 hp, add
+;     exhaustion min(pSat,6.0).
+;   Slow path: otherwise -> every 4.0 s heal 1 hp, add 6.0 exhaustion.
+;   Single shared regenT foodTickTimer (vanilla 1.7.10 uses ONE foodTimer for
+;   both paths); hitting a threshold resets it to zero like vanilla.
 ; ---------------------------------------------------------------------------
 regen_step:
+    ; M246 faithful 1.7.10 FoodStats: ONE shared foodTimer (regenT).
+    ; Fast path (food==20 && saturation>0): every 0.5 s heal cost/6, cost=min(sat,6).
+    ; Otherwise, if food>=18: every 4.0 s heal 1 for 6 exhaustion. The timer
+    ; carries over when the mode changes (same vanilla foodTickTimer).
     cmp  dword [pHealth], 0
     jle  .rs_full
+    cmp  dword [pFood], 0
+    jle  .rs_starve
     cmp  dword [pHealth], 20
     jge  .rs_full
+    cmp  dword [pFood], 18
+    jl   .rs_full
+    cmp  dword [pFood], 20
+    jl   .rs_slow_path
+    movss xmm2, [pSat]
+    xorps xmm3, xmm3
+    comiss xmm2, xmm3
+    jbe  .rs_slow_path
+    ; ---- fast path: shared regenT advances toward 0.5 s
     movss xmm1, [regenT]
     addss xmm1, xmm0
-    comiss xmm1, [regenEvery]
+    comiss xmm1, [regenFastEvery]
     jb   .rs_store
-    subss xmm1, [regenEvery]
+    mov  dword [regenT], 0           ; M247: vanilla resets timer on trigger
+    movss xmm4, [pSat]
+    minss xmm4, [regenFastCap]       ; cost = min(sat,6.0)
+    movss xmm2, [pExhaust]
+    addss xmm2, xmm4
+    movss [pExhaust], xmm2
+    movss xmm0, xmm4
+    divss xmm0, [regenSix]
+    addss xmm0, [regenHealAcc]
+    movss [regenHealAcc], xmm0
+.rs_fast_loop:
+    movss xmm0, [regenHealAcc]
+    comiss xmm0, [one]
+    jb   .rs_ret
+    subss xmm0, [one]
+    movss [regenHealAcc], xmm0
     inc  dword [pHealth]
     cmp  dword [pHealth], 20
-    jle  .rs_store
+    jl   .rs_fast_loop
     mov  dword [pHealth], 20
+    xorps xmm0, xmm0
+    movss [regenHealAcc], xmm0
+    ret
+.rs_slow_path:
+    ; ---- slow path: same regenT advances toward 4.0 s
+    movss xmm1, [regenT]
+    addss xmm1, xmm0
+    comiss xmm1, [regenSlowEvery]
+    jb   .rs_store
+    mov  dword [regenT], 0           ; M247: vanilla resets timer on trigger
+    inc  dword [pHealth]
+    movss xmm0, [pExhaust]
+    addss xmm0, [regenExhaust]
+    movss [pExhaust], xmm0
+    cmp  dword [pHealth], 20
+    jl   .rs_ret                     ; M267: reaching exactly 20 also clears fraction
+    mov  dword [pHealth], 20
+    mov  dword [regenHealAcc], 0     ; M267: full health drops fractional heal
+.rs_ret:
+    ret
+.rs_starve:
+    ; M256: vanilla shares the same foodTimer with starvation at food<=0.
+    ; Every 4.0 s: 1 environmental starvation damage (normal difficulty: only
+    ; if health>1; bypasses armor), then reset the shared timer to zero.
+    movss xmm1, [regenT]
+    addss xmm1, xmm0
+    comiss xmm1, [regenSlowEvery]
+    jb   .rs_store
+    mov  dword [regenT], 0
+    cmp  dword [pHealth], 1
+    jle  .rs_ret
+    sub  rsp, 40                    ; M257: align stack + shadow for real call
+    mov  ecx, 1
+    call player_hurt_env
+    add  rsp, 40
+    ret
 .rs_store:
     movss [regenT], xmm1
     ret
 .rs_full:
     xorps xmm1, xmm1
     movss [regenT], xmm1
+    movss [regenHealAcc], xmm1
+    ret
+; ---------------------------------------------------------------------------
+; breath_step - M208 (faithful 1.7.10 air supply / drowning): XMM0 = dt.
+;   Accumulates whole 0.05 s ticks (20 ticks/s). Each tick:
+;   * eye block at floor(pEyeX/Y/Z) is water7:
+;       pBreath-- ; if pBreath <= -20 -> real player_hurt(2), pBreath=0.
+;   * otherwise pBreath += 4, capped at 300 (surface refill).
+;   pHealth<=0 skips damage updates. Runtime only (not saved, like vanilla).
+; ---------------------------------------------------------------------------
+breath_step:
+    sub  rsp, 40
+    ; M240: track whether the eye cell is water on every call (even while
+    ; breathHold freezes air) so the HUD can gate bubbles by eye submersion.
+    movss [rsp+16], xmm0
+    cvttss2si ecx, [pEyeX]
+    cvttss2si edx, [pEyeY]
+    cvttss2si r8d, [pEyeZ]
+    call world_get_block
+    xor  ecx, ecx
+    cmp  eax, 7
+    sete cl
+    mov  [eyeWet], ecx
+    movss xmm0, [rsp+16]
+    cmp  dword [breathHold], 0
+    jne  .bs_out
+    ; M208 review: any respawn (pDeaths changed) restores full air + clears acc
+    mov  eax, [pDeaths]
+    cmp  eax, [breathDeaths]
+    je   .bs_deaths_ok
+    mov  [breathDeaths], eax
+    mov  dword [pBreath], 300
+    xorps xmm1, xmm1
+    movss [breathAcc], xmm1
+.bs_deaths_ok:
+    movss xmm1, [breathAcc]
+    addss xmm1, xmm0
+    movss [breathAcc], xmm1
+.bs_loop:
+    movss xmm0, [breathAcc]
+    comiss xmm0, [breathStep]
+    jb   .bs_out
+    subss xmm0, [breathStep]
+    movss [breathAcc], xmm0
+    cmp  dword [pHealth], 0
+    jle  .bs_loop
+    ; ---- eye block
+    cvttss2si ecx, [pEyeX]
+    cvttss2si edx, [pEyeY]
+    cvttss2si r8d, [pEyeZ]
+    call world_get_block
+    cmp  eax, 7
+    jne  .bs_refill
+    dec  dword [pBreath]
+    cmp  dword [pBreath], -20
+    jg   .bs_loop
+    mov  eax, [pDeaths]
+    mov  [rsp+0], eax
+    mov  ecx, 2
+    call player_hurt_env
+    mov  eax, [pDeaths]
+    cmp  eax, [rsp+0]
+    jne  .bs_respawned
+    mov  dword [pBreath], 0
+    jmp  .bs_loop
+.bs_respawned:
+    mov  dword [pBreath], 300
+    xorps xmm1, xmm1
+    movss [breathAcc], xmm1
+    jmp  .bs_out
+.bs_refill:
+    add  dword [pBreath], 4
+    cmp  dword [pBreath], 300
+    jle  .bs_loop
+    mov  dword [pBreath], 300
+    jmp  .bs_loop
+.bs_out:
+    add  rsp, 40
+    ret
+
+; ---------------------------------------------------------------------------
+; suffocate_step - M211 (faithful 1.7.10 suffocation): XMM0 = dt.
+;   M278/M279: once per call, test the eye block (floor pEye); only an opaque
+;   solid block (blockDef solid flag==1, excluding glass id8; air/leaves/water
+;   non-solid) runs the phase. Leaving it resets suffAcc to 0 and returns.
+;   While inside, accumulate 0.1 s ticks (10 game ticks); each tick with
+;   pHealth>0 -> player_hurt_env(1) (armor-bypassing environmental damage).
+;   pDeaths change (respawn) resets the phase before the eye test.
+;   M291: if a tick kills/respawns the player (pDeaths changes inside the
+;   batch), stop immediately; the next call resets the leftover phase.
+; ---------------------------------------------------------------------------
+suffocate_step:
+    sub  rsp, 40
+    movss [rsp+0], xmm0            ; M278: keep dt across eye-cell probe
+    ; M269: respawn restarts the suffocation tick phase (pDeaths changed).
+    mov  eax, [pDeaths]
+    cmp  eax, [suffDeaths]
+    je   .sf_deaths_ok
+    mov  [suffDeaths], eax
+    xorps xmm1, xmm1
+    movss [suffAcc], xmm1
+.sf_deaths_ok:
+    ; M278: vanilla suffocation phase only runs while the eye is inside an
+    ; opaque solid block; leaving it (air/water/plants/glass) resets the phase.
+    cvttss2si ecx, [pEyeX]
+    cvttss2si edx, [pEyeY]
+    cvttss2si r8d, [pEyeZ]
+    call world_get_block
+    cmp  eax, 8
+    je   .sf_not_solid
+    cmp  eax, 15
+    jbe  .sf_precheck_id
+    cmp  eax, 23
+    jne  .sf_not_solid
+.sf_precheck_id:
+    lea  rdx, [blockDef]
+    mov  ecx, eax
+    shl  ecx, 2
+    cmp  byte [rdx + rcx], 1
+    je   .sf_is_solid
+.sf_not_solid:
+    xorps xmm1, xmm1
+    movss [suffAcc], xmm1
+    jmp  .sf_out
+.sf_is_solid:
+    movss xmm0, [rsp+0]
+    movss xmm1, [suffAcc]
+    addss xmm1, xmm0
+    movss [suffAcc], xmm1
+.sf_loop:
+    movss xmm0, [suffAcc]
+    comiss xmm0, [suffStep]
+    jb   .sf_out
+    subss xmm0, [suffStep]
+    movss [suffAcc], xmm0
+    cmp  dword [pHealth], 0
+    jle  .sf_loop
+    ; M279: the opaque-solid eye cell was already verified once above; neither
+    ; world nor pEye changes in this call, so every accumulated 0.1s tick hurts.
+    mov  ecx, 1
+    call player_hurt_env
+    mov  eax, [pDeaths]             ; M291: lethal tick respawned -> stop this batch
+    cmp  eax, [suffDeaths]
+    jne  .sf_out
+    jmp  .sf_loop
+.sf_out:
+    add  rsp, 40
+    ret
+
+; ---------------------------------------------------------------------------
+; food_step - M215/M254/M255/M256: vanilla-style exhaustion drain. XMM0 = dt.
+;   Exhaustion += horizontal_speed * dt * coeff, where coeff is 0.1 when the
+;   real sprint state pSprinting!=0, else 0.01 (M263; set by player_move).
+;   Each call/tick: if exhaustion is strictly > 4.0F, subtract 4.0 ONCE and
+;   consume 1 saturation if pSat>0 (clamp to 0), else decrement pFood (min 0).
+;   Remaining exhaustion above 4 waits for the next call (no multi-deduct loop).
+;   Starvation damage (food<=0, every 4 s) now runs in regen_step on the shared
+;   regenT foodTimer; no separate starvation accumulator remains (M265).
+;   foodHold!=0 skips updates (render-test screenshot hold).
+; ---------------------------------------------------------------------------
+food_step:
+    sub  rsp, 40
+    movss [rsp+0], xmm0
+    cmp  dword [foodHold], 0
+    jne  .fs_out
+    ; M217 review: any respawn restores full hunger/saturation/exhaustion/timer
+    mov  eax, [pDeaths]
+    cmp  eax, [foodDeaths]
+    je   .fs_deaths_ok
+    mov  [foodDeaths], eax
+    mov  dword [pFood], 20
+    mov  dword [pSat], 0x40A00000   ; 5.0
+    mov  dword [pExhaust], 0
+    mov  dword [regenT], 0           ; M258: respawn = fresh foodTimer
+    mov  dword [regenHealAcc], 0     ; and no fractional heal carried over
+.fs_deaths_ok:
+    movss xmm1, [pVX]
+    mulss xmm1, xmm1
+    movss xmm2, [pVZ]
+    mulss xmm2, xmm2
+    addss xmm1, xmm2
+    sqrtss xmm1, xmm1              ; horizontal speed
+    movss xmm2, [foodWalkExh]
+    cmp  dword [pSprinting], 0      ; M263: vanilla uses isSprinting(), not speed
+    je   .fs_coeff
+    movss xmm2, [foodSprintExh]
+.fs_coeff:
+    mulss xmm2, xmm1
+    mulss xmm2, [rsp+0]
+    movss xmm0, [pExhaust]
+    addss xmm0, xmm2
+    movss [pExhaust], xmm0
+.fs_exh_loop:
+    movss xmm0, [pExhaust]
+    comiss xmm0, [foodExhThresh]
+    jbe  .fs_starve                 ; M254: vanilla uses strictly > 4.0F
+    subss xmm0, [foodExhThresh]
+    movss [pExhaust], xmm0
+    movss xmm1, [pSat]
+    xorps xmm2, xmm2
+    comiss xmm1, xmm2
+    jbe  .fs_eat_food
+    subss xmm1, [one]
+    comiss xmm1, xmm2
+    jae  .fs_sat_store
+    movss xmm1, xmm2
+.fs_sat_store:
+    movss [pSat], xmm1
+    jmp  .fs_starve                 ; M255: one exhaustion deduction per call/tick
+.fs_eat_food:
+    cmp  dword [pFood], 0
+    jle  .fs_exh_zero
+    dec  dword [pFood]
+    jmp  .fs_starve                 ; M255: one exhaustion deduction per call/tick
+.fs_exh_zero:
+    xorps xmm0, xmm0
+    movss [pExhaust], xmm0
+    jmp  .fs_starve
+.fs_starve:
+    ; M265: starvation lives entirely in regen_step on the shared regenT;
+    ; the legacy starveAcc accumulator has been removed.
+    jmp  .fs_out
+.fs_out:
+    add  rsp, 40
     ret
 
 ; ---------------------------------------------------------------------------
@@ -18547,8 +23847,20 @@ can_mine:
 ; ---------------------------------------------------------------------------
 dig_drop:
     cmp  eax, 1
-    jne  .dd_leaf
+    jne  .dd_grass
     mov  eax, 9
+    ret
+.dd_grass:
+    ; M214 (faithful 1.7.10): grass block drops dirt without silk touch
+    cmp  eax, 3
+    jne  .dd_glass
+    mov  eax, 2
+    ret
+.dd_glass:
+    ; glass drops nothing without silk touch
+    cmp  eax, 8
+    jne  .dd_leaf
+    xor  eax, eax
     ret
 .dd_leaf:
     ; ---- M45: one leaf block in four hides an apple (deterministic LCG, so
@@ -18565,7 +23877,7 @@ dig_drop:
     mov  eax, 19                    ; M49: apple
     ret
 .dd_leaf_same:
-    mov  eax, 6
+    xor  eax, eax                   ; M214: no sapling item yet -> no leaf block drop
     ret
 .dd_out:
     ret
@@ -18647,6 +23959,22 @@ dig_selected:
     mov  r8d, [hitZ]
     xor  r9d, r9d
     call world_set_block
+    ; M230 (faithful 1.7.10): a successfully broken block adds 0.005 exhaustion
+    movss xmm0, [pExhaust]
+    addss xmm0, [breakExh]
+    movss [pExhaust], xmm0
+    mov  ecx, [hitX]
+    mov  edx, [hitY]
+    mov  r8d, [hitZ]
+    call grass_update_around
+    ; M206 faithful 1.7.10 leaf decay: breaking a log can orphan nearby leaves
+    cmp  dword [rsp+32], 5
+    jne  .dg_no_decay
+    mov  ecx, [hitX]
+    mov  edx, [hitY]
+    mov  r8d, [hitZ]
+    call leaf_decay_around
+.dg_no_decay:
     ; ---- M90: block-break debris (10 deterministic little cubes)
     mov  ecx, [hitX]
     mov  edx, [hitY]
@@ -18670,6 +23998,8 @@ dig_selected:
     ; ---- the block pops out as a dropped item; walking over it collects it
     mov  eax, [rsp+32]
     call dig_drop
+    test eax, eax
+    jz   .dg_spawn_done             ; M214: glass / leaf miss drops nothing
     mov  ecx, [hitX]
     cvtsi2ss xmm0, ecx
     addss xmm0, [half]
@@ -18680,6 +24010,7 @@ dig_selected:
     cvtsi2ss xmm2, ecx
     addss xmm2, [half]
     call item_spawn
+.dg_spawn_done:
     mov  ecx, 0
     call play_sfx
     ; ---- M40: picks wear on mining too (only 17/18, M49)
@@ -20128,7 +25459,7 @@ player_move_probe:
     push r13
     push r14
     push r15
-    sub  rsp, 328                   ; 48 + 328 = 376 -> rsp == 0 (mod 16)
+    sub  rsp, 344                   ; M264: +16 for pSprinting snapshots; still aligned
     mov  dword [sprintProof], 0
     mov  dword [sneakProof], 0
     mov  dword [sneakEdgeProof], 0
@@ -20169,6 +25500,14 @@ player_move_probe:
     mov  [rsp+64], eax
     mov  eax, [gravityDt]
     mov  [rsp+68], eax
+    mov  eax, [pExhaust]
+    mov  [rsp+312], eax
+    mov  eax, [regenHealAcc]
+    mov  [rsp+316], eax
+    mov  eax, [pFood]
+    mov  [rsp+320], eax
+    mov  eax, [pSat]
+    mov  [rsp+324], eax
     ; ---- save the original blocks (x 6..10, z 0..10, y 59,60,61)
     xor  r15d, r15d
     xor  r14d, r14d
@@ -20224,21 +25563,29 @@ player_move_probe:
     mov  ebp, 1
     call .mv_run60
     mov  [rsp+72], eax
+    mov  eax, [pSprinting]
+    mov  [rsp+328], eax             ; M264: plain W -> expected 0
     ; ---- case 2: W + sprint (Ctrl, bit6)
     call .mv_reset_pose
     mov  ebp, 1+64
     call .mv_run60
     mov  [rsp+76], eax
+    mov  eax, [pSprinting]
+    mov  [rsp+332], eax             ; M264: W+sprint -> expected 1
     ; ---- case 3: W + sneak (Shift, bit5)
     call .mv_reset_pose
     mov  ebp, 1+32
     call .mv_run60
     mov  [rsp+80], eax
+    mov  eax, [pSprinting]
+    mov  [rsp+336], eax             ; M264: W+sneak -> expected 0
     ; ---- case 4: W + sneak + sprint: sneak must win
     call .mv_reset_pose
     mov  ebp, 1+32+64
     call .mv_run60
     mov  [rsp+84], eax
+    mov  eax, [pSprinting]
+    mov  [rsp+340], eax             ; M264: sneak+sprint -> expected 0
     ; ---- case 5: sprint key alone, no forward input
     call .mv_reset_pose
     mov  ebp, 64
@@ -20404,6 +25751,10 @@ player_move_probe:
     jg   .mv_sprint_done
     cmp  dword [rsp+88], 2          ; Ctrl without W: no displacement
     jg   .mv_sprint_done
+    cmp  dword [rsp+328], 0         ; M264: plain W -> pSprinting 0
+    jne  .mv_sprint_done
+    cmp  dword [rsp+332], 1         ; M264: W+Ctrl -> pSprinting 1
+    jne  .mv_sprint_done
     mov  dword [sprintProof], 1
 .mv_sprint_done:
     ; ---- assert sneak: positive, <= 0.35x walk, sneak+sprint ~= sneak and
@@ -20431,6 +25782,10 @@ player_move_probe:
     cmp  dword [rsp+100], 1
     jne  .mv_assert_done
     cmp  dword [rsp+96], 1
+    jne  .mv_assert_done
+    cmp  dword [rsp+336], 0         ; M264: W+Shift -> pSprinting 0
+    jne  .mv_assert_done
+    cmp  dword [rsp+340], 0         ; M264: Shift+Ctrl wins -> pSprinting 0
     jne  .mv_assert_done
     mov  dword [sneakProof], 1
 .mv_assert_done:
@@ -20494,8 +25849,21 @@ player_move_probe:
     mov  [deltaT], eax
     mov  eax, [rsp+68]
     mov  [gravityDt], eax
+    mov  eax, [rsp+312]
+    mov  [pExhaust], eax
+    mov  eax, [rsp+316]
+    mov  [regenHealAcc], eax
+    mov  eax, [rsp+320]
+    mov  [pFood], eax
+    mov  eax, [rsp+324]
+    mov  [pSat], eax
+    mov  eax, [rsp+312]             ; M233: restored exhaustion bit check
+    cmp  [pExhaust], eax
+    sete al
+    movzx eax, al
+    and  [sprintProof], eax
     call world_rebuild
-    add  rsp, 328
+    add  rsp, 344                   ; M264: match extended frame
     pop  r15
     pop  r14
     pop  r13
@@ -20621,6 +25989,14 @@ wool_probe:
     mov  [rsp+96], eax
     mov  eax, [gravityDt]
     mov  [rsp+100], eax
+    mov  eax, [pExhaust]
+    mov  [rsp+2992], eax
+    mov  eax, [regenHealAcc]
+    mov  [rsp+2996], eax
+    mov  eax, [pFood]
+    mov  [rsp+3000], eax
+    mov  eax, [pSat]
+    mov  [rsp+3004], eax
 
     ; ---- snapshot misc + bag + counters + mobCount
     mov  eax, [selBlock]
@@ -21361,6 +26737,19 @@ wool_probe:
     mov  [deltaT], eax
     mov  eax, [rsp+100]
     mov  [gravityDt], eax
+    mov  eax, [rsp+2992]
+    mov  [pExhaust], eax
+    mov  eax, [rsp+2996]
+    mov  [regenHealAcc], eax
+    mov  eax, [rsp+3000]
+    mov  [pFood], eax
+    mov  eax, [rsp+3004]
+    mov  [pSat], eax
+    mov  eax, [rsp+2992]            ; M233: restored exhaustion bit check
+    cmp  [pExhaust], eax
+    sete al
+    movzx eax, al
+    and  [woolProof], eax
 
     ; ---- M107: restore particle pool state bit-for-bit (array + cursor + scratch)
     lea  rsi, [rsp+872]
@@ -22869,9 +28258,10 @@ creeper_probe:
 ; ---------------------------------------------------------------------------
 ; M124 summon_probe - isolated /summon closure probe (playtest, frame 20).
 ;   Goes through real chat_exec:
-;     A) six lowercase/padded commands built from the name table -> types 0..5,
-;        full initialization, safe ground/position/yaw, SUMMONED <NAME> reply,
-;        mobCount+1 each time;
+;     A) eight commands built from the name table: M194 uses plural aliases for
+;        all non-sheep mobs (mixed-case MineCraft: prefix for cow, padded sheep)
+;        -> types 0..7, full initialization, safe ground/position/yaw,
+;        canonical SUMMONED <NAME> reply, mobCount+1 each time;
 ;     B) eight malformed commands -> exact NEEDS reply, mob arrays/count and
 ;        curMobIdx unchanged;
 ;     C) full herd (mobCount==mobMax) -> MOB FULL reply, nothing changed;
@@ -23124,6 +28514,18 @@ summon_probe:
     inc  rsi
     jmp  .sp_cmd_pfx
 .sp_cmd_after_pfx:
+    cmp  r14d, 2                    ; M172: cow iteration uses minecraft: prefix
+    jne  .sp_no_mc_ns
+    lea  rsi, [szMinecraftMixed]
+.sp_mc_loop:
+    mov  al, [rsi]
+    test al, al
+    jz   .sp_no_mc_ns
+    mov  [rdi], al
+    inc  rdi
+    inc  rsi
+    jmp  .sp_mc_loop
+.sp_no_mc_ns:
     cmp  r14d, 3
     jne  .sp_no_lead
     mov  byte [rdi], ' '
@@ -23150,6 +28552,11 @@ summon_probe:
     inc  rsi
     jmp  .sp_cmd_name
 .sp_cmd_after_name:
+    cmp  r14d, 3                    ; M194: all non-sheep iterations use plural aliases
+    je   .sp_no_plural_cow
+    mov  byte [rdi], 's'
+    inc  rdi
+.sp_no_plural_cow:
     cmp  r14d, 3
     jne  .sp_cmd_term
     mov  byte [rdi], ' '
@@ -23392,7 +28799,7 @@ summon_probe:
     mov  [mobCount], eax
     mov  eax, [chatCount]
     mov  [rsp+SP_TMP0], eax
-    lea  rcx, [rsp+SP_CMD_BUF]      ; last built: "/summon skeleton"
+    lea  rcx, [rsp+SP_CMD_BUF]      ; last built: "/summon chickens"
     call chat_exec
     mov  ebx, 1
     cmp  eax, 1
@@ -23826,6 +29233,7 @@ summon_probe:
 %define WP_TMP2        104
 %define WP_TMP3        108
 %define WP_BADSTATE    112
+%define WP_TIMER       168
 %define WP_CHATBUF     176
 %define WP_CMDTOK      248
 %define WP_CHATLINES   272
@@ -23844,6 +29252,8 @@ weather_probe:
     ; ---- snapshot weather globals + tick/test environment
     mov  eax, [weatherForce]
     mov  [rsp+WP_FORCE], eax
+    mov  eax, [weatherForceT]
+    mov  [rsp+WP_TIMER], eax
     mov  eax, [rainOn]
     mov  [rsp+WP_RAINON], eax
     mov  eax, [rainT]
@@ -24558,6 +29968,8 @@ weather_probe:
     cld
     mov  eax, [rsp+WP_FORCE]
     mov  [weatherForce], eax
+    mov  eax, [rsp+WP_TIMER]
+    mov  [weatherForceT], eax
     mov  eax, [rsp+WP_RAINON]
     mov  [rainOn], eax
     mov  eax, [rsp+WP_RAINT]
@@ -24600,6 +30012,11 @@ weather_probe:
     lea  rdi, [cmdTok]
     mov  ecx, 24
     rep  movsb
+    mov  eax, [weatherForceT]
+    cmp  eax, [rsp+WP_TIMER]
+    je   .wp_timer_ok
+    mov  dword [weatherProof], 0
+.wp_timer_ok:
     add  rsp, 568
     pop  r15
     pop  r14
@@ -25171,19 +30588,39 @@ eat_selected:
 .es_pork:
     mov  dword [rsp+32], 6
 .es_food:
-    cmp  dword [pHealth], 20
+    ; M223 vanilla 1.7.10: food is eaten only when hunger < 20; eating restores
+    ; hunger/saturation only (no instant health).
+    cmp  dword [pFood], 20
     jge  .es_full
     mov  ecx, eax                   ; the food item to consume (ECX still selBlock)
     call hotbar_take_one
     test eax, eax
     jz   .es_out
+    ; M215: restore hunger/saturation (apple 4/2.4, raw porkchop 3/1.8)
     mov  eax, [rsp+32]
-    add  [pHealth], eax
-    cmp  dword [pHealth], 20
-    jle  .es_sfx
-    mov  dword [pHealth], 20
+    cmp  eax, 4
+    jne  .es_restore_pork
+    add  dword [pFood], 4
+    movss xmm0, [pSat]
+    addss xmm0, [satApple]
+    jmp  .es_restore_store
+.es_restore_pork:
+    add  dword [pFood], 3
+    movss xmm0, [pSat]
+    addss xmm0, [satPork]
+.es_restore_store:
+    cmp  dword [pFood], 20
+    jle  .es_food_ok
+    mov  dword [pFood], 20
+.es_food_ok:
+    ; M245 vanilla 1.7.10: clamp saturation to the (clamped) food level, not 20
+    cvtsi2ss xmm1, dword [pFood]
+    comiss xmm0, xmm1
+    jbe  .es_sat_ok
+    movaps xmm0, xmm1
+.es_sat_ok:
+    movss [pSat], xmm0
 .es_sfx:
-    mov  dword [regenT], 0          ; eating restarts the natural-heal timer
     mov  ecx, 0
     call play_sfx
     call refresh_selection          ; M58: eating the last one empties the slot
@@ -25198,7 +30635,7 @@ eat_selected:
     call toast_show
     jmp  .es_out
 .es_full:
-    ; ---- M70: nothing is eaten at full health - say why instead of silence
+    ; hunger full: nothing eaten, keep existing FULL feedback toast
     lea  rcx, [szToastFull]
     call toast_show
 .es_out:
@@ -25440,6 +30877,18 @@ place_selected:
     mov  [rsp+24], r9d
     call world_set_block
     mov  ecx, [hitX]
+    mov  edx, [hitY]
+    mov  r8d, [hitZ]
+    call grass_update_around
+    ; M206 faithful 1.7.10 leaf decay: orphaned leaves placed without wood go
+    cmp  dword [rsp+24], 6
+    jne  .pl_no_decay
+    mov  ecx, [hitX]
+    mov  edx, [hitY]
+    mov  r8d, [hitZ]
+    call leaf_decay_around
+.pl_no_decay:
+    mov  ecx, [hitX]
     sar  ecx, 4
     mov  edx, [hitZ]
     sar  edx, 4
@@ -25652,11 +31101,67 @@ draw_health:
     inc  eax
     add  eax, eax
     cmp  [pHealth], eax
-    jl   .hp_empty
+    jl   .hp_partial
     movss xmm0, [hpFull]
     movss xmm1, [hpFull+4]
     movss xmm2, [hpFull+8]
     jmp  .hp_col
+.hp_partial:
+    ; M231 vanilla half-heart: odd remaining point fills left half of this cell
+    mov  ecx, eax
+    dec  ecx
+    cmp  [pHealth], ecx
+    jne  .hp_empty
+    ; dark full cell first
+    movss xmm0, [hpEmpty]
+    movss xmm1, [hpEmpty+4]
+    movss xmm2, [hpEmpty+8]
+    movss xmm3, [one]
+    WINAPI glColor4f
+    movss xmm0, [rsp+0]
+    movss xmm1, [hpY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [hpY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [hpY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+0]
+    movss xmm1, [hpY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    ; bright red left half [x0, mid]
+    movss xmm0, [rsp+0]
+    addss xmm0, [rsp+4]
+    mulss xmm0, [half]
+    movss [rsp+8], xmm0
+    movss xmm0, [hpFull]
+    movss xmm1, [hpFull+4]
+    movss xmm2, [hpFull+8]
+    movss xmm3, [one]
+    WINAPI glColor4f
+    movss xmm0, [rsp+0]
+    movss xmm1, [hpY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+8]
+    movss xmm1, [hpY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+8]
+    movss xmm1, [hpY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+0]
+    movss xmm1, [hpY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    inc  r13d
+    jmp  .hp_loop
 .hp_empty:
     movss xmm0, [hpEmpty]
     movss xmm1, [hpEmpty+4]
@@ -25739,6 +31244,173 @@ draw_health:
 .ar_done:
     WINAPI glEnd
 .hp_nobar:
+    ; ---- M209/M239/M240/M248: vanilla-style oxygen bubbles above health.
+    ;      M248: visible ONLY while the eye cell is water (eyeWet), at any air
+    ;      value; low-air on dry land no longer draws a fake bubble bar.
+    cmp  dword [eyeWet], 0
+    je   .hp_oxygen_done
+.hp_oxygen_show:
+    mov  ecx, GL_QUADS
+    WINAPI glBegin
+    xor  r13d, r13d
+.ox_loop:
+    cmp  r13d, 10
+    jge  .ox_done
+    mov  eax, r13d
+    imul eax, 30
+    cmp  dword [pBreath], eax
+    jg   .ox_full
+    movss xmm0, [oxEmpty+0]
+    movss xmm1, [oxEmpty+4]
+    movss xmm2, [oxEmpty+8]
+    jmp  .ox_col
+.ox_full:
+    movss xmm0, [oxFull+0]
+    movss xmm1, [oxFull+4]
+    movss xmm2, [oxFull+8]
+.ox_col:
+    movss xmm3, [one]
+    WINAPI glColor4f
+    mov  eax, r13d
+    imul eax, 12
+    add  eax, 440
+    cvtsi2ss xmm0, eax
+    mulss xmm0, [milli]
+    movss [rsp+0], xmm0
+    addss xmm0, [oxW]
+    movss [rsp+4], xmm0
+    movss xmm0, [rsp+0]
+    movss xmm1, [oxY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [oxY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [oxY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+0]
+    movss xmm1, [oxY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    inc  r13d
+    jmp  .ox_loop
+.ox_done:
+    WINAPI glEnd
+.hp_oxygen_done:
+    ; ---- M215/M234: hunger pips (10 pips, 2 food each), always visible now
+    ;      like vanilla 1.7.10 (full pFood=20 draws all 10 bright pips)
+    mov  ecx, GL_QUADS
+    WINAPI glBegin
+    xor  r13d, r13d
+.food_loop:
+    cmp  r13d, 10
+    jge  .food_done
+    ; cell rect in 0..1 HUD space: [rsp+0]=x0, [rsp+4]=x1
+    mov  eax, r13d
+    imul eax, 12
+    cvtsi2ss xmm1, eax
+    mulss xmm1, [milli]
+    addss xmm1, [foodX0]
+    movss [rsp+0], xmm1
+    addss xmm1, [oxW]
+    movss [rsp+4], xmm1
+    ; M242: threshold 2*(i+1); full if food>=thr, half if food==thr-1
+    mov  eax, r13d
+    inc  eax
+    add  eax, eax
+    cmp  [pFood], eax
+    jge  .food_full
+    mov  ecx, eax
+    dec  ecx
+    cmp  [pFood], ecx
+    je   .food_partial
+.food_empty:
+    movss xmm0, [foodEmpty+0]
+    movss xmm1, [foodEmpty+4]
+    movss xmm2, [foodEmpty+8]
+    jmp  .food_col
+.food_partial:
+    ; dark full cell first
+    movss xmm0, [foodEmpty+0]
+    movss xmm1, [foodEmpty+4]
+    movss xmm2, [foodEmpty+8]
+    movss xmm3, [one]
+    WINAPI glColor4f
+    movss xmm0, [rsp+0]
+    movss xmm1, [foodY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [foodY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [foodY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+0]
+    movss xmm1, [foodY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    ; bright orange left half [x0, mid]
+    movss xmm0, [rsp+0]
+    addss xmm0, [rsp+4]
+    mulss xmm0, [half]
+    movss [rsp+8], xmm0
+    movss xmm0, [foodFull+0]
+    movss xmm1, [foodFull+4]
+    movss xmm2, [foodFull+8]
+    movss xmm3, [one]
+    WINAPI glColor4f
+    movss xmm0, [rsp+0]
+    movss xmm1, [foodY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+8]
+    movss xmm1, [foodY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+8]
+    movss xmm1, [foodY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+0]
+    movss xmm1, [foodY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    inc  r13d
+    jmp  .food_loop
+.food_full:
+    movss xmm0, [foodFull+0]
+    movss xmm1, [foodFull+4]
+    movss xmm2, [foodFull+8]
+.food_col:
+    movss xmm3, [one]
+    WINAPI glColor4f
+    movss xmm0, [rsp+0]
+    movss xmm1, [foodY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [foodY0]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+4]
+    movss xmm1, [foodY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    movss xmm0, [rsp+0]
+    movss xmm1, [foodY1]
+    xorps xmm2, xmm2
+    WINAPI glVertex3f
+    inc  r13d
+    jmp  .food_loop
+.food_done:
+    WINAPI glEnd
+.hp_no_oxygen:
     mov  ecx, GL_TEXTURE_2D
     WINAPI glEnable
     mov  rsp, rbp
@@ -27506,6 +33178,7 @@ chat_set_input:
 .si_done:
     mov  byte [rdx + rax], 0
     mov  [chatLen], eax
+    mov  [chatCursor], eax
     ret
 
 ; ---------------------------------------------------------------------------
@@ -27624,7 +33297,7 @@ tp_coord_arg:
     push r12
     push r13
     sub  rsp, 48
-    mov  ebx, edx                  ; base block cell
+    movsxd rbx, edx                ; signed base cell (floor may be -1 at edge)
     mov  r12d, r8d                 ; max map cell
     mov  r13d, r9d
     and  r13d, 1                   ; last-argument flag
@@ -27758,6 +33431,198 @@ chat_skip_space:
     inc  rcx
     jmp  .sk_loop
 .sk_done:
+    ret
+
+; ---------------------------------------------------------------------------
+; give_named_resolve - M145: parse "/give <item name> <count>" where the name
+;   is one of the existing blockNames[id] strings (1..23, case-insensitive,
+;   internal runs of spaces allowed; count is the final token split from the
+;   right and validated with chat_arg_uint 1..GIVEMAX).  RCX = text after
+;   "/give".  Success: EAX = item id 1..23, EDX = count.  Error: EAX = 0,
+;   EDX = 0 unknown name / bad syntax, EDX = 2 count out of range/overflow.
+;   Preserves callee-saved regs (incl. RSI/RDI); 6 pushes + 40 B keeps
+;   16-byte alignment.
+; ---------------------------------------------------------------------------
+%define GIVE_ALIAS_N 24
+%define CRAFT_ALIAS_N 16
+%define SUMMON_ALIAS_N 7
+give_named_resolve:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push rsi
+    push rdi
+    sub  rsp, 40
+    mov  r12, rcx
+.gn_lead:
+    cmp  byte [r12], ' '
+    jne  .gn_start
+    inc  r12
+    jmp  .gn_lead
+.gn_start:
+    ; ---- M148: optional case-insensitive "minecraft:" namespace prefix
+    lea  rsi, [szGiveNamespace]
+    mov  rdi, r12
+.gn_ns_loop:
+    mov  al, [rsi]
+    test al, al
+    jz   .gn_ns_ok
+    mov  dl, [rdi]
+    cmp  dl, 'A'
+    jb   .gn_ns_low
+    cmp  dl, 'Z'
+    ja   .gn_ns_low
+    add  dl, 32
+.gn_ns_low:
+    cmp  dl, al
+    jne  .gn_ns_done
+    inc  rsi
+    inc  rdi
+    jmp  .gn_ns_loop
+.gn_ns_ok:
+    mov  r12, rdi                   ; name slice starts after "minecraft:"
+.gn_ns_done:
+    mov  rsi, r12
+.gn_end_loop:
+    cmp  byte [rsi], 0
+    je   .gn_trim
+    inc  rsi
+    jmp  .gn_end_loop
+.gn_trim:
+    cmp  rsi, r12
+    jbe  .gn_fail_unknown
+    cmp  byte [rsi-1], ' '
+    jne  .gn_trimmed
+    dec  rsi
+    jmp  .gn_trim
+.gn_trimmed:
+    mov  r14, rsi                   ; scan last token back from end
+.gn_tok_back:
+    dec  r14
+    cmp  r14, r12
+    jb   .gn_fail_unknown           ; no separator: no count token
+    cmp  byte [r14], ' '
+    jne  .gn_tok_back
+    lea  r14, [r14+1]               ; count token start
+    mov  rcx, r14
+    dec  rcx                         ; trim spaces before separator
+.gn_name_trim:
+    cmp  rcx, r12
+    jbe  .gn_fail_unknown
+    cmp  byte [rcx-1], ' '
+    jne  .gn_name_end
+    dec  rcx
+    jmp  .gn_name_trim
+.gn_name_end:
+    mov  r13, rcx                   ; name slice = [r12, r13)
+    ; ---- count must be a valid strict uint 1..GIVEMAX whole last token
+    mov  rcx, r14
+    mov  edx, 1
+    mov  r8d, GIVEMAX
+    mov  r9d, 1
+    call chat_arg_uint
+    jnc  .gn_count_ok
+    test r9d, r9d
+    jz   .gn_fail_unknown           ; non-digits / trailing junk
+    mov  eax, 0
+    mov  edx, 2
+    jmp  .gn_out
+.gn_count_ok:
+    mov  [rsp+32], eax              ; count
+    mov  ebx, 1                     ; candidate item id (air 0 skipped)
+.gn_next_id:
+    cmp  ebx, 24+GIVE_ALIAS_N
+    jae  .gn_fail_unknown
+    cmp  ebx, 24
+    jb   .gn_block_candidate
+    lea  rax, [giveAliasNames]
+    mov  ecx, ebx
+    sub  ecx, 24
+    mov  rsi, [rax + rcx*8]
+    jmp  .gn_got_name
+.gn_block_candidate:
+    lea  rax, [blockNames]
+    mov  rsi, [rax + rbx*8]
+.gn_got_name:
+    mov  rdi, r12
+.gn_cmp:
+    mov  al, [rsi]
+    test al, al
+    jz   .gn_name_done
+    cmp  al, ' '
+    je   .gn_space_expected
+    cmp  rdi, r13
+    jae  .gn_mismatch
+    mov  dl, [rdi]
+    cmp  dl, ' '
+    je   .gn_mismatch
+    cmp  dl, '_'
+    je   .gn_mismatch
+    cmp  dl, '-'
+    je   .gn_mismatch
+    cmp  dl, 'a'
+    jb   .gn_up_ok
+    cmp  dl, 'z'
+    ja   .gn_mismatch
+    sub  dl, 32
+.gn_up_ok:
+    cmp  dl, al
+    jne  .gn_mismatch
+    inc  rsi
+    inc  rdi
+    jmp  .gn_cmp
+.gn_space_expected:
+    cmp  rdi, r13
+    jae  .gn_mismatch
+    mov  dl, [rdi]
+    cmp  dl, ' '
+    je   .gn_sep_ok
+    cmp  dl, '_'
+    je   .gn_sep_ok
+    cmp  dl, '-'
+    jne  .gn_mismatch
+.gn_sep_ok:
+.gn_space_skip:
+    inc  rdi
+    cmp  rdi, r13
+    jae  .gn_mismatch
+    mov  dl, [rdi]
+    cmp  dl, ' '
+    je   .gn_space_skip
+    cmp  dl, '_'
+    je   .gn_space_skip
+    cmp  dl, '-'
+    je   .gn_space_skip
+    inc  rsi
+    jmp  .gn_cmp
+.gn_name_done:
+    cmp  rdi, r13
+    jne  .gn_mismatch
+    cmp  ebx, 24
+    jb   .gn_id_ready
+    lea  rax, [giveAliasIds]
+    mov  ecx, ebx
+    sub  ecx, 24
+    mov  ebx, [rax + rcx*4]
+.gn_id_ready:
+    mov  eax, ebx
+    mov  edx, [rsp+32]
+    jmp  .gn_out
+.gn_mismatch:
+    inc  ebx
+    jmp  .gn_next_id
+.gn_fail_unknown:
+    xor  eax, eax
+    xor  edx, edx
+.gn_out:
+    add  rsp, 40
+    pop  rdi
+    pop  rsi
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
     ret
 
 ; ---------------------------------------------------------------------------
@@ -28384,6 +34249,35 @@ chat_exec:
     ;      M118: both tokens go through chat_arg_uint; M129: block/item range is
     ;      1..23 (every real id, including tools 17/18 and items 16..22; 0=air
     ;      and 24+ are rejected by the range), count 1..GIVEMAX.
+    ; ---- M145: if the first non-space char is a letter, resolve an item
+    ;      display name (blockNames[id], case-insensitive, spaces allowed)
+    ;      with the count as the final token.  Numeric / malformed paths that
+    ;      do not start with a letter keep the exact legacy parser below.
+    lea  rsi, [r12+5]               ; past "/give"
+.ce_give_lead:
+    cmp  byte [rsi], ' '
+    jne  .ce_give_chk
+    inc  rsi
+    jmp  .ce_give_lead
+.ce_give_chk:
+    movzx eax, byte [rsi]
+    or   al, 0x20
+    cmp  al, 'a'
+    jb   .ce_give_numeric
+    cmp  al, 'z'
+    ja   .ce_give_numeric
+    mov  rcx, rsi
+    call give_named_resolve
+    test eax, eax
+    jnz  .ce_give_named_ok
+    cmp  edx, 2
+    je   .ce_bad_count
+    jmp  .ce_bad_block
+.ce_give_named_ok:
+    mov  ebx, eax
+    mov  r13d, edx
+    jmp  .ce_give_do
+.ce_give_numeric:
     lea  rcx, [r12+5]               ; past "/give"
     mov  edx, 1                     ; block/item 1..23
     mov  r8d, B_WOOL
@@ -28403,6 +34297,7 @@ chat_exec:
     mov  r13d, eax                  ; count
     ; count is already 1..GIVEMAX from chat_arg_uint (an unbounded count is a
     ; hang, not a gift: add_n walks the number one block at a time).
+.ce_give_do:
     mov  ecx, ebx
     mov  edx, r13d
     call add_n
@@ -28535,6 +34430,44 @@ chat_exec:
     inc  rsi
     jmp  .tn_skip_space
 .tn_tok_start:
+    ; ---- M199: nine-letter NIGHTFALL alias (night -> 0.75) checked before
+    ;      the general 3..8-letter token packer; fall back untouched on mismatch
+    xor  ecx, ecx
+.tn_nf_loop:
+    cmp  ecx, 9
+    jae  .tn_nf_tail
+    mov  al, [rsi + rcx]
+    cmp  al, 'a'
+    jb   .tn_nf_up
+    cmp  al, 'z'
+    ja   .tn_norm_start
+    sub  al, 32
+    jmp  .tn_nf_char
+.tn_nf_up:
+    cmp  al, 'A'
+    jb   .tn_norm_start
+    cmp  al, 'Z'
+    ja   .tn_norm_start
+.tn_nf_char:
+    lea  rdx, [szNightfallUpper]
+    cmp  al, [rdx + rcx]
+    jne  .tn_norm_start
+    inc  ecx
+    jmp  .tn_nf_loop
+.tn_nf_tail:
+    lea  rdx, [rsi + 9]
+.tn_nf_tail_loop:
+    mov  al, [rdx]
+    test al, al
+    jz   .tn_nf_hit
+    cmp  al, ' '
+    jne  .tn_norm_start
+    inc  rdx
+    jmp  .tn_nf_tail_loop
+.tn_nf_hit:
+    mov  eax, 75
+    jmp  .tn_apply
+.tn_norm_start:
     xor  r10d, r10d                 ; packed upper-case token bytes
     xor  r11d, r11d                 ; token length
 .tn_tok_loop:
@@ -28583,6 +34516,10 @@ chat_exec:
     je   .tn_len4
     cmp  r11d, 5
     je   .tn_len5
+    cmp  r11d, 6
+    je   .tn_len6
+    cmp  r11d, 7
+    je   .tn_len7
     cmp  r11d, 8
     je   .tn_len8
     jmp  .ce_time_bad
@@ -28602,13 +34539,76 @@ chat_exec:
 .tn_len5:
     mov  rax, 0x000000544847494E    ; "NIGHT"
     cmp  r10, rax
+    je   .tn_night
+    mov  rax, 0x50554E5553          ; "SUNUP" (M158, same as sunrise 0.0)
+    cmp  r10, rax
     jne  .ce_time_bad
+    jmp  .tn_v0
+.tn_night:
     mov  eax, 75
     jmp  .tn_apply
+.tn_len6:
+    ; ---- M146: freeze / resume the daylight clock (runtime-only dayRate)
+    mov  rax, 0x455A45455246        ; "FREEZE" little-endian 6 bytes
+    cmp  r10, rax
+    je   .tn_freeze
+    mov  rax, 0x59414444494D        ; "MIDDAY" (M152, same as noon 0.25)
+    cmp  r10, rax
+    je   .tn_v25
+    mov  rax, 0x5445534E5553        ; "SUNSET" (M150, same as dusk 0.50)
+    cmp  r10, rax
+    je   .tn_v50
+    mov  rax, 0x454D55534552        ; "RESUME"
+    cmp  r10, rax
+    jne  .ce_time_bad
+    mov  dword [dayRate], 0x3C03126F ; default 0.008f (dayRate data value)
+    jmp  .ce_time_ok
+.tn_freeze:
+    mov  dword [dayRate], 0
+    jmp  .ce_time_ok
+.tn_len7:
+    mov  rax, 0x455349524E5553      ; "SUNRISE" (M150, same as dawn 0.00)
+    cmp  r10, rax
+    je   .tn_v0
+    mov  rax, 0x4E574F444E5553      ; "SUNDOWN" (M158, same as sunset 0.50)
+    cmp  r10, rax
+    je   .tn_v50
+    mov  rax, 0x474E494E524F4D      ; "MORNING" (M161, same as dawn 0.0)
+    cmp  r10, rax
+    je   .tn_v0
+    mov  rax, 0x474E494E455645      ; "EVENING" (M161, same as dusk 0.5)
+    cmp  r10, rax
+    je   .tn_v50
+    mov  rax, 0x474E494E574144      ; "DAWNING" (M187, same as dawn 0.0)
+    cmp  r10, rax
+    jne  .ce_time_bad
+    jmp  .tn_v0
 .tn_len8:
     mov  rax, 0x544847494E44494D    ; "MIDNIGHT"
     cmp  r10, rax
+    je   .tn_midnight
+    mov  rax, 0x4B41455242594144    ; "DAYBREAK" (M162, same as dawn 0.0)
+    cmp  r10, rax
+    jne  .tn_len8_more
+    jmp  .tn_v0
+.tn_len8_more:
+    mov  rax, 0x544847494C495754    ; "TWILIGHT" (M184, same as dusk 0.50)
+    cmp  r10, rax
+    je   .tn_v50
+    mov  rax, 0x4C4C41464E455645    ; "EVENFALL" (M203, same as dusk 0.50)
+    cmp  r10, rax
+    je   .tn_v50
+    mov  rax, 0x454D49544E4F4F4E    ; "NOONTIME" (M184, same as noon 0.25)
+    cmp  r10, rax
+    je   .tn_len8_noon
+    mov  rax, 0x454449544E455645    ; "EVENTIDE" (M187, same as dusk 0.50)
+    cmp  r10, rax
     jne  .ce_time_bad
+    jmp  .tn_v50
+.tn_len8_noon:
+    mov  eax, 25
+    jmp  .tn_apply
+.tn_midnight:
     mov  eax, 75
     jmp  .tn_apply
 .tn_v25:
@@ -28673,8 +34673,30 @@ chat_exec:
     jc   .ce_bad_recipe
     jmp  .ce_craft_do
 .ce_craft_name:
-    ; ---- M81: upper-case the rest of the line into cmdTok (trailing spaces
-    ;      trimmed, at most 23 chars) and match it against the output names
+    ; ---- M81/M160: optional minecraft: prefix, upper-case rest into cmdTok
+    ;      with '_'/'-' folded to spaces and space runs collapsed; max 23
+    ;      trimmed chars; match against recipe output names.
+    lea  rdx, [szGiveNamespace]
+    mov  rdi, rcx
+.cn_ns_loop:
+    mov  al, [rdx]
+    test al, al
+    jz   .cn_ns_ok
+    mov  r10b, [rdi]
+    cmp  r10b, 'A'
+    jb   .cn_ns_low
+    cmp  r10b, 'Z'
+    ja   .cn_ns_low
+    add  r10b, 32
+.cn_ns_low:
+    cmp  r10b, al
+    jne  .cn_ns_done
+    inc  rdx
+    inc  rdi
+    jmp  .cn_ns_loop
+.cn_ns_ok:
+    mov  rcx, rdi
+.cn_ns_done:
     lea  r8, [cmdTok]
     xor  r9d, r9d
 .cn_loop:
@@ -28686,9 +34708,18 @@ chat_exec:
     cmp  al, 'z'
     ja   .cn_up
     sub  al, 32
+    jmp  .cn_up
+.cn_norm:
 .cn_up:
+    cmp  al, '-'
+    je   .cn_sep
+    cmp  al, '_'
+    jne  .cn_norm_done
+.cn_sep:
+    mov  al, ' '
+.cn_norm_done:
     cmp  r9d, 23
-    jb   .cn_store
+    jb   .cn_have_room
     ; ---- M82: 23 chars are already buffered; anything after them must be a
     ;      trailing space (a 24th real character cannot be a recipe name).
     ;      Skipping the spaces here lets .cn_trim strip them, so "/craft stick"
@@ -28698,9 +34729,17 @@ chat_exec:
     jne  .ce_bad_recipe
     inc  rcx
     jmp  .cn_loop
+.cn_have_room:
+    cmp  al, ' '
+    jne  .cn_store
+    test r9d, r9d
+    jz   .cn_skip
+    cmp  byte [r8 + r9 - 1], ' '
+    je   .cn_skip
 .cn_store:
     mov  [r8 + r9], al
     inc  r9d
+.cn_skip:
     inc  rcx
     jmp  .cn_loop
 .cn_trim:
@@ -28715,7 +34754,7 @@ chat_exec:
     xor  r10d, r10d                 ; recipe index
 .cn_find:
     cmp  r10d, NRECIPE
-    jae  .ce_bad_recipe
+    jae  .cn_alias_start
     lea  rdx, [recipeOut]
     mov  eax, [rdx + r10*4]
     lea  rdx, [blockNames]
@@ -28734,6 +34773,30 @@ chat_exec:
     jmp  .cn_find
 .cn_found:
     mov  eax, r10d
+    jmp  .ce_craft_do
+.cn_alias_start:
+    xor  r10d, r10d
+.cn_alias_find:
+    cmp  r10d, CRAFT_ALIAS_N
+    jae  .ce_bad_recipe
+    lea  rdx, [craftAliasNames]
+    mov  r11, [rdx + r10*8]
+    xor  r9d, r9d
+.cn_alias_cmp:
+    mov  al, [r8 + r9]
+    cmp  al, [r11 + r9]
+    jne  .cn_alias_next
+    test al, al
+    jz   .cn_alias_found
+    inc  r9d
+    jmp  .cn_alias_cmp
+.cn_alias_next:
+    inc  r10d
+    jmp  .cn_alias_find
+.cn_alias_found:
+    lea  rdx, [craftAliasRecipes]
+    mov  eax, [rdx + r10*4]
+    jmp  .ce_craft_do
 .ce_craft_do:
     mov  ecx, eax
     call recipe_take
@@ -28787,6 +34850,28 @@ chat_exec:
     inc  rcx
     jmp  .su_skip_space
 .su_start:
+    ; ---- M172: optional case-insensitive minecraft: namespace prefix
+    lea  rdx, [szGiveNamespace]
+    mov  rdi, rcx
+.su_ns_loop:
+    mov  al, [rdx]
+    test al, al
+    jz   .su_ns_ok
+    mov  r10b, [rdi]
+    cmp  r10b, 'A'
+    jb   .su_ns_low
+    cmp  r10b, 'Z'
+    ja   .su_ns_low
+    add  r10b, 32
+.su_ns_low:
+    cmp  r10b, al
+    jne  .su_ns_done
+    inc  rdx
+    inc  rdi
+    jmp  .su_ns_loop
+.su_ns_ok:
+    mov  rcx, rdi
+.su_ns_done:
     lea  r8, [cmdTok]
     xor  r9d, r9d
 .su_copy:
@@ -28824,7 +34909,7 @@ chat_exec:
     xor  r10d, r10d
 .su_find:
     cmp  r10d, 8
-    jae  .su_bad
+    jae  .su_alias_start
     lea  rdx, [summonNames]
     mov  r11, [rdx + r10*8]
     xor  r9d, r9d
@@ -28839,6 +34924,32 @@ chat_exec:
 .su_next:
     inc  r10d
     jmp  .su_find
+.su_alias_start:
+    xor  r10d, r10d
+.su_alias_find:
+    cmp  r10d, SUMMON_ALIAS_N
+    jae  .su_bad
+    lea  rdx, [summonAliasNames]
+    mov  r11, [rdx + r10*8]
+    xor  r9d, r9d
+.su_alias_cmp:
+    mov  al, [r8 + r9]
+    cmp  al, [r11 + r9]
+    jne  .su_alias_next
+    test al, al
+    jz   .su_alias_found
+    inc  r9d
+    jmp  .su_alias_cmp
+.su_alias_next:
+    inc  r10d
+    jmp  .su_alias_find
+.su_alias_found:
+    lea  rdx, [summonAliasTypes]
+    mov  eax, [rdx + r10*4]
+    lea  rdx, [summonNames]
+    mov  r11, [rdx + rax*8]         ; canonical name for SUMMONED reply
+    mov  r10d, eax                  ; canonical type index
+    jmp  .su_found
 .su_found:
     mov  r13, r11                  ; name constant for the reply
     mov  r14d, r10d                ; mob type 0..7
@@ -28883,8 +34994,10 @@ chat_exec:
     jmp  .ce_out
 
 .ce_weather:
-    ; ---- M126: "/weather <clear|rain|snow>" - exactly one argument from
-    ;      weatherNames (case-insensitive, trailing spaces allowed).  The
+    ; ---- M126/M147: "/weather <clear|rain|snow|natural>" - exactly one
+    ;      argument from weatherNames (case-insensitive, trailing spaces).
+    ;      natural (M147) clears the override back to 0 (natural dayTime
+    ;      windows); clear/rain/snow map to 1/2/3.  The
     ;      separator after "/weather" must be a space, so "/weatherrain" is
     ;      refused; missing/empty/unknown/numeric/multi-token forms print the
     ;      NEEDS line and leave weatherForce plus all weather clocks untouched.
@@ -28923,22 +35036,35 @@ chat_exec:
     inc  rcx
     jmp  .we_copy
 .we_tail:
-    ; only trailing spaces may follow the single token
+    ; ---- M149: save name length, then optionally parse one duration token
+    ;      (strict uint 1..3600, last on the line).  Old single-token and
+    ;      malformed forms stay identical; natural refuses a duration later.
+    mov  [rsp+32], r9d
+    mov  dword [rsp+36], 0
 .we_tail_loop:
     mov  al, [rcx]
     test al, al
     jz   .we_tail_ok
     cmp  al, ' '
-    jne  .we_bad
+    jne  .we_parse_dur
     inc  rcx
     jmp  .we_tail_loop
+.we_parse_dur:
+    mov  edx, 1
+    mov  r8d, 3600
+    mov  r9d, 1
+    call chat_arg_uint
+    jc   .we_bad
+    mov  [rsp+36], eax
 .we_tail_ok:
+    lea  r8, [cmdTok]
+    mov  r9d, [rsp+32]
     test r9d, r9d
     jz   .we_bad
     mov  byte [r8 + r9], 0
     xor  r10d, r10d
 .we_find:
-    cmp  r10d, 3
+    cmp  r10d, 12
     jae  .we_bad
     lea  rdx, [weatherNames]
     mov  r11, [rdx + r10*8]
@@ -28955,9 +35081,24 @@ chat_exec:
     inc  r10d
     jmp  .we_find
 .we_found:
-    mov  eax, r10d
-    inc  eax
-    mov  [weatherForce], eax        ; table index 0..2 -> force 1..3
+    mov  ecx, [rsp+36]              ; 0 = no duration (old behavior)
+    test ecx, ecx
+    jz   .we_found_apply
+    cmp  r10d, 3
+    jb   .we_found_apply            ; clear/rain/snow allow timed seconds
+    cmp  r10d, 7
+    jae  .we_found_apply            ; M156 sunny/rainy/snowy also allow timed seconds
+    jmp  .we_bad                    ; natural/auto/off/none refuse duration
+.we_found_apply:
+    lea  rdx, [weatherForceVals]
+    mov  eax, [rdx + r10*4]         ; 0..3 -> force 1,2,3,0 (natural)
+    mov  [weatherForce], eax
+    mov  dword [weatherForceT], 0   ; untimed commands clear any countdown
+    test ecx, ecx
+    jz   .we_reply
+    cvtsi2ss xmm0, ecx
+    movss [weatherForceT], xmm0
+.we_reply:
     lea  rdx, [weatherReplies]
     mov  rcx, [rdx + r10*8]
     call chat_add_line
@@ -29204,6 +35345,7 @@ chat_exec:
     mov  dword [pHealth], 20        ; keep the 20 health cap
     xorps xmm0, xmm0                ; a full-health player restarts the regen timer
     movss [regenT], xmm0
+    movss [regenHealAcc], xmm0      ; M270: and drops fractional heal at full health
     lea  rcx, [szChatHealed]
     call chat_add_line
     mov  eax, 1
@@ -29290,6 +35432,7 @@ chat_exec:
 ;   being typed before the first Up.  Never saved, never touches chat_add_line.
 ; ===========================================================================
 global chat_history_add, chat_history_up, chat_history_down, chat_history_key
+global chat_insert_char, chat_backspace, chat_edit_key
 
 ; chat_history_add - RCX = NUL-terminated input. Empty returns EAX=0 and
 ;   changes nothing. Otherwise copies up to CHATLEN-1 chars + NUL into slot
@@ -29321,6 +35464,7 @@ chat_history_add:
     inc  dword [chatHistTotal]
     mov  dword [chatHistPos], 0
     mov  dword [chatHistDraftLen], 0
+    mov  dword [chatCursor], 0
     mov  eax, 1
     ret
 .cha_fail:
@@ -29391,6 +35535,7 @@ chat_history_up:
 .chu_term:
     mov  byte [r10 + rcx], 0
     mov  [chatLen], ecx
+    mov  [chatCursor], ecx
     mov  eax, 1
     ret
 .chu_fail:
@@ -29428,6 +35573,7 @@ chat_history_down:
 .chd_term:
     mov  byte [r10 + rcx], 0
     mov  [chatLen], ecx
+    mov  [chatCursor], ecx
     mov  eax, 1
     ret
 .chd_draft:
@@ -29450,6 +35596,7 @@ chat_history_down:
 .chd_draft_term:
     mov  byte [r10 + rdx], 0
     mov  [chatLen], edx
+    mov  [chatCursor], edx
     mov  eax, 1
     ret
 .chd_fail:
@@ -29464,6 +35611,159 @@ chat_history_key:
     cmp  ecx, 0x28
     je   chat_history_down
     xor  eax, eax
+    ret
+
+; ---------------------------------------------------------------------------
+; M144 chat input editing helpers.  chatBuf holds chatLen chars + NUL and
+; chatCursor (0..chatLen) is the insertion caret.  All three are leaf
+; helpers using volatile registers only; bounds are enforced defensively.
+; ---------------------------------------------------------------------------
+chat_insert_char:
+    cmp  ecx, 32
+    jb   .cic_fail
+    cmp  ecx, 126
+    ja   .cic_fail
+    mov  eax, [chatLen]
+    cmp  eax, CHATLEN-1
+    jge  .cic_fail
+    mov  edx, [chatCursor]
+    test edx, edx
+    jns  .cic_nonneg
+    xor  edx, edx
+    mov  [chatCursor], edx
+    jmp  .cic_cur_ok
+.cic_nonneg:
+    cmp  edx, eax
+    jle  .cic_cur_ok
+    mov  edx, eax
+    mov  [chatCursor], edx
+.cic_cur_ok:
+    lea  r8, [chatBuf]
+    mov  r9d, eax                   ; i = old length (copies NUL and tail)
+.cic_shift:
+    mov  r10b, [r8 + r9]
+    mov  [r8 + r9 + 1], r10b
+    cmp  r9d, edx
+    jle  .cic_shift_done
+    dec  r9d
+    jmp  .cic_shift
+.cic_shift_done:
+    mov  [r8 + rdx], cl
+    inc  eax
+    mov  [chatLen], eax
+    inc  edx
+    mov  [chatCursor], edx
+    mov  eax, 1
+    ret
+.cic_fail:
+    xor  eax, eax
+    ret
+
+chat_backspace:
+    mov  edx, [chatCursor]
+    test edx, edx
+    jns  .cb_nonneg
+    mov  dword [chatCursor], 0
+    xor  eax, eax
+    ret
+.cb_nonneg:
+    test edx, edx
+    jz   .cb_fail
+    mov  eax, [chatLen]
+    cmp  edx, eax
+    jle  .cb_cur_ok
+    mov  edx, eax
+.cb_cur_ok:
+    test edx, edx
+    jle  .cb_fail
+    lea  r8, [chatBuf]
+    mov  r9d, edx                   ; i = cursor..len inclusive (NUL moves too)
+.cb_shift:
+    mov  r10b, [r8 + r9]
+    mov  [r8 + r9 - 1], r10b
+    cmp  r9d, eax
+    jge  .cb_shift_done
+    inc  r9d
+    jmp  .cb_shift
+.cb_shift_done:
+    dec  eax
+    mov  [chatLen], eax
+    dec  edx
+    mov  [chatCursor], edx
+    mov  eax, 1
+    ret
+.cb_fail:
+    xor  eax, eax
+    ret
+
+chat_edit_key:
+    cmp  ecx, 0x25                  ; VK_LEFT
+    je   .cek_known
+    cmp  ecx, 0x27                  ; VK_RIGHT
+    je   .cek_known
+    cmp  ecx, 0x24                  ; VK_HOME
+    je   .cek_known
+    cmp  ecx, 0x23                  ; VK_END
+    je   .cek_known
+    cmp  ecx, 0x2E                  ; VK_DELETE
+    je   .cek_known
+    xor  eax, eax
+    ret
+.cek_known:
+    mov  eax, [chatLen]
+    mov  edx, [chatCursor]
+    test edx, edx
+    jns  .cek_nonneg
+    xor  edx, edx
+    mov  [chatCursor], edx
+    jmp  .cek_cur_ok
+.cek_nonneg:
+    cmp  edx, eax
+    jle  .cek_cur_ok
+    mov  edx, eax
+    mov  [chatCursor], edx
+.cek_cur_ok:
+    cmp  ecx, 0x25
+    je   .cek_left
+    cmp  ecx, 0x27
+    je   .cek_right
+    cmp  ecx, 0x24
+    je   .cek_home
+    cmp  ecx, 0x23
+    je   .cek_end
+    ; ---- VK_DELETE: remove chatBuf[cursor], shift the tail and NUL left
+    cmp  edx, eax
+    jge  .cek_ok
+    lea  r8, [chatBuf]
+    mov  r9d, edx
+.cek_del_loop:
+    mov  r10b, [r8 + r9 + 1]
+    mov  [r8 + r9], r10b
+    inc  r9d
+    cmp  r9d, eax
+    jl   .cek_del_loop
+    dec  eax
+    mov  [chatLen], eax
+    jmp  .cek_ok
+.cek_left:
+    test edx, edx
+    jle  .cek_ok
+    dec  edx
+    mov  [chatCursor], edx
+    jmp  .cek_ok
+.cek_right:
+    cmp  edx, eax
+    jge  .cek_ok
+    inc  edx
+    mov  [chatCursor], edx
+    jmp  .cek_ok
+.cek_home:
+    mov  dword [chatCursor], 0
+    jmp  .cek_ok
+.cek_end:
+    mov  [chatCursor], eax
+.cek_ok:
+    mov  eax, 1
     ret
 
 ; ---------------------------------------------------------------------------
@@ -29493,6 +35793,7 @@ chat_submit:
 .cs_close:
     mov  dword [chatOpen], 0
     mov  dword [chatLen], 0
+    mov  dword [chatCursor], 0
     mov  dword [chatHistPos], 0
     lea  rax, [chatBuf]
     mov  byte [rax], 0
@@ -29536,6 +35837,7 @@ chat_tick:
     mov  dword [chatOpen], 1
     mov  dword [chatSwallow], 1
     mov  dword [chatLen], 0
+    mov  dword [chatCursor], 0
     mov  dword [chatHistPos], 0       ; M142: fresh input starts at the bottom
     mov  dword [chatHistDraftLen], 0
     lea  rax, [chatBuf]
@@ -29695,7 +35997,7 @@ draw_chat:
     call text_draw
     ; ---- caret: a small block after the text. text_draw advances six cells per
     ;      character, corrected by hudAspect, so the caret uses the same step.
-    mov  eax, [chatLen]
+    mov  eax, [chatCursor]          ; M144: caret follows the edit cursor
     imul eax, eax, 6
     cvtsi2ss xmm0, eax
     mulss xmm0, [chatCell]
@@ -29994,7 +36296,12 @@ WndProc:
                                     ; saved args stay above it and volatile r8d
                                     ; is still our own wParam before the call
     mov  ecx, r8d
+    call chat_edit_key              ; M144: Left/Right/Home/End/Delete first
+    test eax, eax
+    jnz  .key_chat_done
+    mov  ecx, [rsp+40]              ; saved wParam (chat_edit_key clobbered r8d)
     call chat_history_key
+.key_chat_done:
     add  rsp, 32
     pop  r9
     pop  r8
@@ -30042,23 +36349,11 @@ WndProc:
     jb   .def
     cmp  eax, 127
     jae  .def
-    mov  ecx, [chatLen]
-    cmp  ecx, CHATLEN-1
-    jge  .char_eat
-    lea  rdx, [chatBuf]
-    mov  [rdx + rcx], al
-    inc  ecx
-    mov  [chatLen], ecx
-    mov  byte [rdx + rcx], 0
+    mov  ecx, eax                   ; M144: insert at chatCursor, shifting tail
+    call chat_insert_char
     jmp  .char_eat
 .char_back:
-    mov  ecx, [chatLen]
-    test ecx, ecx
-    jz   .char_eat
-    dec  ecx
-    mov  [chatLen], ecx
-    lea  rdx, [chatBuf]
-    mov  byte [rdx + rcx], 0
+    call chat_backspace             ; M144: delete char before chatCursor
     jmp  .char_eat
 .char_enter:
     lea  rcx, [chatBuf]
@@ -30067,6 +36362,7 @@ WndProc:
 .char_esc:
     mov  dword [chatOpen], 0
     mov  dword [chatLen], 0
+    mov  dword [chatCursor], 0
     mov  dword [chatHistPos], 0       ; M142: cancel drops the browse cursor
     mov  dword [chatHistDraftLen], 0
     lea  rdx, [chatBuf]
@@ -30219,6 +36515,13 @@ szSpiderArg db "spider", 0          ; M133: stand a spider in the stock photo
 szChickenArg db "chicken", 0        ; M136: stand a chicken in the stock photo
 szHillsArg  db "hills", 0
 szArmorArg  db "armor", 0
+szBreathArg db "breath", 0
+szBreathZeroArg db "breathzero", 0
+szBreathFullArg db "breathfull", 0
+szBreathDryArg db "breathdry", 0
+szHungryArg db "hungry", 0
+szHalfArg db "half", 0
+szFoodHalfArg db "foodhalf", 0
 szEatArg    db "eat", 0
 szCraftArg  db "craft", 0
 szCmdArg    db "cmd", 0
@@ -30356,13 +36659,13 @@ btnPadY    dd 0.003
 btnSize    dd 0.034
 ; ---- M37: five recipes. Each has up to two inputs with counts and one output
 ;      with a count, because MC's stick/pick recipes are 1 -> N and 2 -> 1.
-recipeIn   dd 5, 4, 9, 10, 10, 9, 10, 9, 4, 20, 9, 13  ; log/sand/cobble/planks/planks/cobble/planks/cobble/sand/leather/cobble/sandstone
+recipeIn   dd 5, 4, 9, 10, 10, 9, 10, 1, 4, 20, 9, 13  ; M232: recipe7 stone bricks uses stone(1), not cobble
 recipeIn2  dd 0, 0, 0, 0, 16, 16, 0, 0, 0, 0, 6, 0      ; second input (0 = none) / stick (16) / leaves (6)
-recipeInN  dd 1, 1, 1, 1, 3, 3, 4, 4, 4, 4, 4, 4        ; how many of the first input
+recipeInN  dd 1, 1, 1, 2, 3, 3, 4, 4, 4, 8, 4, 4        ; M237: recipe3 sticks needs 2 planks
 recipeIn2N dd 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1        ; how many of the second
 recipeOut  dd 10, 8, 1, 16, 17, 18, 11, 12, 13, 22, 14, 15 ; planks/glass/stone/stick/wood/stone pick/workbench/bricks/sandstone/tunic/mossy/chiseled
-recipeOutN dd 4, 1, 1, 2, 1, 1, 1, 4, 4, 1, 4, 4        ; how many the craft yields
-recipeNeedWb dd 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0     ; recipe 5 (stone pick) needs a workbench nearby
+recipeOutN dd 4, 1, 1, 4, 1, 1, 1, 4, 4, 1, 4, 4        ; M237: recipe3 yields 4 sticks
+recipeNeedWb dd 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0     ; M244: recipe 9 leather tunic also needs nearby workbench
 invItems   dd 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,23   ; M105: 15 blocks + wool 23
 icoX0      dd 0.0
 icoY0      dd 0.0
@@ -30612,15 +36915,27 @@ szChatSummonFull db "SUMMON FAILED - MOB FULL", 0
 szWeatherClear db "CLEAR", 0
 szWeatherRain  db "RAIN", 0
 szWeatherSnow  db "SNOW", 0
+szWeatherNatural db "NATURAL", 0
+szWeatherAuto db "AUTO", 0
+szWeatherOff db "OFF", 0
+szWeatherNone db "NONE", 0
+szWeatherSunny db "SUNNY", 0
+szWeatherRainy db "RAINY", 0
+szWeatherSnowy db "SNOWY", 0
+szWeatherStorm db "STORM", 0
+szWeatherHail db "HAIL", 0
 szWeatherClearReply db "WEATHER CLEAR", 0
 szWeatherRainReply  db "WEATHER RAIN", 0
 szWeatherSnowReply  db "WEATHER SNOW", 0
-szChatWeatherNeeds db "WEATHER NEEDS CLEAR/RAIN/SNOW", 0
+szWeatherNaturalReply db "WEATHER NATURAL", 0
+szChatWeatherNeeds db "WX: CLEAR/RAIN/SNOW/NATURAL/AUTO/OFF/NONE/SUNNY/RAINY/SNOWY/STORM/HAIL", 0
 align 8
 weatherNames:
-    dq szWeatherClear, szWeatherRain, szWeatherSnow
+    dq szWeatherClear, szWeatherRain, szWeatherSnow, szWeatherNatural, szWeatherAuto, szWeatherOff, szWeatherNone, szWeatherSunny, szWeatherRainy, szWeatherSnowy, szWeatherStorm, szWeatherHail
 weatherReplies:
-    dq szWeatherClearReply, szWeatherRainReply, szWeatherSnowReply
+    dq szWeatherClearReply, szWeatherRainReply, szWeatherSnowReply, szWeatherNaturalReply, szWeatherNaturalReply, szWeatherNaturalReply, szWeatherNaturalReply, szWeatherClearReply, szWeatherRainReply, szWeatherSnowReply, szWeatherRainReply, szWeatherSnowReply
+weatherForceVals:
+    dd 1, 2, 3, 0, 0, 0, 0, 1, 2, 3, 2, 3
 szMobPig     db "PIG", 0
 szMobZombie  db "ZOMBIE", 0
 szMobCow     db "COW", 0
@@ -30634,6 +36949,18 @@ summonNames:
     dq szMobPig, szMobZombie, szMobCow, szMobSheep, szMobCreeper, szMobSkeleton, szMobSpider, szMobChicken
 summonProbeNames:
     dq szMobPig, szMobZombie, szMobCow, szMobSheep, szMobCreeper, szMobSkeleton, szMobSpider, szMobChicken
+szSumAliasPigs      db "PIGS", 0
+szSumAliasZombies   db "ZOMBIES", 0
+szSumAliasCows      db "COWS", 0
+szSumAliasCreepers  db "CREEPERS", 0
+szSumAliasSkeletons db "SKELETONS", 0
+szSumAliasSpiders   db "SPIDERS", 0
+szSumAliasChickens  db "CHICKENS", 0
+align 8
+summonAliasNames:
+    dq szSumAliasPigs, szSumAliasZombies, szSumAliasCows, szSumAliasCreepers, szSumAliasSkeletons, szSumAliasSpiders, szSumAliasChickens
+summonAliasTypes:
+    dd 0, 1, 2, 4, 5, 6, 7
 ; ---- M81: player-facing "/craft" recipe list.  KEEP IN SYNC with recipeOut /
 ;      blockNames below (order and names must match recipes 0..11); the probe
 ;      only checks that 3 lines are added, not their text.
@@ -30689,6 +37016,8 @@ szRepairExpect db "TUNIC REPAIRED", 0  ; M134: probe compares the live toast byt
 chatOpen    dd 0
 chatPrev    dd 0
 chatLen     dd 0
+global chatCursor
+chatCursor  dd 0                    ; M144: insertion caret 0..chatLen (runtime only)
 wndChars    dd 0                    ; WM_CHARs the window delivered (scripted: 0)
 chatRx      dd 0                    ; chat lines that arrived over the wire
 chatSent    dd 0                    ; the playtest line went out once
@@ -30774,6 +37103,16 @@ armorBg   dd 0.20, 0.24, 0.30       ; spent pips
 armorW    dd 0.008
 armorY0   dd 0.072
 armorY1   dd 0.079
+oxFull    dd 0.35, 0.78, 1.00          ; M209: oxygen bubble full
+oxEmpty   dd 0.10, 0.22, 0.32          ; M209: spent bubble slot
+oxW       dd 0.008
+oxY0      dd 0.140
+oxY1      dd 0.148
+foodFull  dd 0.86, 0.48, 0.16          ; M215: hunger pip full
+foodEmpty dd 0.22, 0.14, 0.10          ; M215: hunger pip empty
+foodX0    dd 0.700
+foodY0    dd 0.084
+foodY1    dd 0.094
 strPosY  db " pos_y100=", 0
 strPosZ  db " pos_z100=", 0
 strMobs  db 13, 10, "mobs=", 0
@@ -30821,6 +37160,11 @@ strTimeName db " timename=", 0
 strPickBlock db " pickblock=", 0
 strChatHist db " chathist=", 0
 strTprel    db " tprel=", 0
+strChatEdit db " chatedit=", 0
+strGiveName db " givname=", 0
+strTimeFreeze db " tfreeze=", 0
+strWeatherNatural db " wnatur=", 0
+strWeatherTimed db " wtime=", 0
 strMob5     db " mob5x=", 0
 strQuads db 13, 10, "quads=", 0
 strTexLoaded db 13, 10, "tex_loaded=", 0
@@ -30921,6 +37265,7 @@ skyB       dd 1.0
 ;      and day versions. The fog is tinted to match so the horizon melts away.
 ; ---- M126: runtime-only forced weather (never saved): 0 natural, 1 clear, 2 rain, 3 snow
 weatherForce dd 0
+weatherForceT dd 0.0
 dayTime    dd 0.28
 probeDay   dd 0.30             ; M42: dayTime used by the save round-trip probe.
                                ; M44: kept close to morning on purpose: if a
@@ -31006,7 +37351,40 @@ rad2deg    dd 57.29578
 hundred    dd 100.0
 probeZ0    dd 9.5
 regenT     dd 0.0              ; M41: seconds since the last heal step
-regenEvery dd 1.5
+regenExhaust dd 6.0            ; M219: exhaustion added per healed health point
+regenFastEvery dd 0.5          ; M222: saturation fast regen every 10 ticks
+regenSlowEvery dd 4.0          ; M222: slow regen every 80 ticks
+regenFastCap dd 6.0            ; M222: fast-heal exhaustion = min(sat, 6)
+regenProbeFast dd 0.5          ; independent probe dt (not aliased to impl)
+regenProbeSlow dd 4.0
+regenProbe04 dd 0.4
+regenProbe01 dd 0.1
+regenProbe02 dd 2.0
+regenProbe38 dd 3.8
+regenProbe03 dd 0.3
+regenHealAcc dd 0.0            ; M225: fractional fast-heal accumulator
+regenSix   dd 6.0
+pBreath    dd 300              ; M208: vanilla 1.7.10 air supply (ticks)
+eyeWet     dd 0                ; M240: 1 while the player's eye cell is water7
+breathAcc  dd 0.0
+breathStep dd 0.05             ; one 20-tps air tick
+breathDeaths dd 0              ; M208 review: last seen pDeaths for respawn reset
+breathHold dd 0                ; M209 review: render-test hold (breathzero grab)
+suffAcc    dd 0.0              ; M211: suffocation tick accumulator
+suffStep   dd 0.1              ; 10 ticks = 0.5 s per suffocation hit
+suffDeaths dd 0                ; M269: last pDeaths seen by suffocate_step
+fallTestY  dd 61.33            ; M210 review: high-dt single-water fall probe
+pFood      dd 20               ; M215: vanilla-style hunger (0..20)
+pSat       dd 5.0              ; saturation
+pExhaust   dd 0.0              ; activity exhaustion pool
+foodHold   dd 0                ; render-test hold (grab hungry)
+foodDeaths dd 0                ; M217 review: last seen pDeaths for respawn reset
+foodWalkExh dd 0.01
+foodSprintExh dd 0.1
+foodExhThresh dd 4.0
+satApple   dd 2.4
+satPork    dd 1.8
+breakExh   dd 0.005            ; M230: exhaustion per successfully broken block
 oneTenth   dd 0.1
 thousandF  dd 1000.0
 ; ---- M43: hold-to-mine state
@@ -31039,6 +37417,7 @@ hillZ      dd 51.5
 hillYaw    dd -2.36
 hillPitch  dd 0.35
 mineDt     dd 0.0
+mineWaterMul dd 0.2             ; M249: vanilla underwater mining speed /5
 mineMsgShown dd 0
 toastDur   dd 2.5              ; M65: transient HUD message lifetime (s)
 toastY     dd 0.305            ; M67/M69: toast spans .28225..0.32775, clears all 4 chat rows
@@ -31111,6 +37490,7 @@ summonProbeZ dd 40.5
 summonProbeSpawnX dd 40.5
 summonProbeSpawnZ dd 38.5
 summonProbeCmdPrefix db "/summon ", 0
+szMinecraftMixed db "MineCraft:", 0
 summonProbeHelpNeedle db "SUMMON", 0
 summonProbeHelp db "/help", 0
 ; ---- malformed /summon arguments: all must be refused without touching mobs
@@ -31404,7 +37784,7 @@ fillRepCnts:
 
 ; ---- M136 chicken_probe constants / inputs
 szCmdSummonChicken   db "/summon chicken", 0
-ckCmdBadChicken      db "/summon chickens", 0
+ckCmdBadChicken      db "/summon chickenss", 0 ; M193: chickens is now a valid alias
 ckReplySummonChicken db "SUMMONED CHICKEN", 0
 align 4
 ckDt          dd 0.05
@@ -31458,7 +37838,7 @@ tnCmdNoonMix    db "/time NoOn", 0
 tnCmdDusk       db "/time dusk", 0
 tnCmdDuskMixPad db "/time DuSk ", 0
 tnCmdNight      db "/time night", 0
-tnCmdNightMix   db "/time NiGhT", 0
+tnCmdNightMix   db "/time nIgHt  ", 0
 tnCmdMidnight   db "/time midnight", 0
 tnCmdMidnightPad db "/time MIDNIGHT  ", 0
 tnCmdDawn       db "/time dawn", 0
@@ -31576,6 +37956,261 @@ chpOrig         db "ORIG", 0
 chpDraftC       db "DRAFT-C", 0
 chpMyDraft      db "MY DRAFT", 0
 chpKeyEntry     db "KEY-ENTRY", 0
+cepHello        db "HELLO", 0
+cepHexllo       db "HEXLLO", 0
+cepAhexllo      db "AHEXLLO", 0
+cepAhexlloBang  db "AHEXLLO!", 0
+cepHelo         db "HELO", 0
+cepDraft        db "DRAFT", 0
+cepAbc          db "ABC", 0
+cepAbcd         db "ABCD", 0
+cepAb           db "AB", 0
+cepAbcde        db "ABCDE", 0
+cepAbde         db "ABDE", 0
+cepAbe          db "ABE", 0
+cepDabc         db "DABC", 0
+cepBcde         db "BCDE", 0
+gnpStone        db "/give stone 5", 0
+gnpStoneUpper   db "/give STONE 5", 0
+gnpDirt         db "/give   DiRt    12  ", 0
+gnpCobble       db "/give cobblestone 3", 0
+gnpStonePick    db "/give stone pick 1", 0
+gnpStonePickSpaces db "/give   STONE    PICK   1  ", 0
+gnpWoodPick     db "/give wood pick 1", 0
+gnpTunic        db "/give leather tunic 1", 0
+gnpChisel       db "/give chiseled sandstone 4", 0
+gnpBricks       db "/give stone bricks 3", 0
+gnpWool         db "/give wool 64", 0
+gnpNumeric      db "/give 9 7", 0
+gnpUnknown      db "/give stone block 1", 0
+gnpAir          db "/give air 1", 0
+gnpNoCount      db "/give stone pick", 0
+gnpZero         db "/give stone 0", 0
+gnpTooMany      db "/give stone 385", 0
+gnpHuge         db "/give stone 99999999999999999999", 0
+gnpNeg          db "/give stone -1", 0
+gnpJunkCount    db "/give stone 5x", 0
+gnpExtra        db "/give stone 1 2", 0
+gnpOnlyName     db "/give stone", 0
+gnpBadNum       db "/give 9x 7", 0
+gnpAirNum       db "/give 0 5", 0
+gnpPickZero     db "/give STONE PICK 0", 0
+gnpTrailing     db "/give WOOD PICK 1 extra", 0
+gnpFull         db "/give stone 1", 0
+gnpArgStone     db "stone 5", 0
+szGiveNamespace db "minecraft:", 0
+szAliasCobble   db "COBBLE", 0
+szAliasWoodPickaxe db "WOOD PICKAXE", 0
+szAliasWoodenPickaxe db "WOODEN PICKAXE", 0
+szAliasStonePickaxe db "STONE PICKAXE", 0
+szAliasTunic    db "TUNIC", 0
+szAliasPork     db "PORK", 0
+szAliasPlank    db "PLANK", 0
+szAliasBrick    db "BRICK", 0
+szAliasMossy    db "MOSSY", 0
+szAliasChiseled db "CHISELED", 0
+szAliasWoodenPick db "WOODEN PICK", 0
+szAliasMossyCobble db "MOSSY COBBLE", 0
+szAliasStoneBrick db "STONE BRICK", 0
+szAliasChiseledSand db "CHISELED SAND", 0
+szAliasBricks   db "BRICKS", 0
+szAliasSticks   db "STICKS", 0
+szAliasApples   db "APPLES", 0
+szAliasPorkchops db "PORKCHOPS", 0
+szAliasArmor    db "ARMOR", 0
+szAliasChestplate db "CHESTPLATE", 0
+szAliasLeatherArmorGive db "LEATHER ARMOR", 0
+szAliasLeatherChestplateGive db "LEATHER CHESTPLATE", 0
+szAliasLogs     db "LOGS", 0
+szAliasSandstones db "SANDSTONES", 0
+align 8
+giveAliasNames:
+    dq szAliasCobble, szAliasWoodPickaxe, szAliasWoodenPickaxe, szAliasStonePickaxe, szAliasTunic, szAliasPork, szAliasPlank, szAliasBrick, szAliasMossy, szAliasChiseled, szAliasWoodenPick, szAliasMossyCobble, szAliasStoneBrick, szAliasChiseledSand, szAliasBricks, szAliasSticks, szAliasApples, szAliasPorkchops, szAliasArmor, szAliasChestplate, szAliasLeatherArmorGive, szAliasLeatherChestplateGive, szAliasLogs, szAliasSandstones
+giveAliasIds:
+    dd 9, 17, 17, 18, 22, 21, 10, 12, 14, 15, 17, 14, 12, 15, 12, 16, 19, 21, 22, 22, 22, 22, 5, 13
+szCaPlank        db "PLANK", 0
+szCaWood         db "WOOD PICKAXE", 0
+szCaWooden       db "WOODEN PICKAXE", 0
+szCaStone        db "STONE PICKAXE", 0
+szCaBrick        db "BRICK", 0
+szCaMossy        db "MOSSY", 0
+szCaChiseled     db "CHISELED", 0
+szCaTunic        db "TUNIC", 0
+szCaLeather      db "LEATHER", 0
+szCaSticks       db "STICKS", 0
+szCaBricks       db "BRICKS", 0
+szCaWoodenPick   db "WOODEN PICK", 0
+szCaArmor        db "ARMOR", 0
+szCaLeatherArmor db "LEATHER ARMOR", 0
+szCaChestplate   db "CHESTPLATE", 0
+szCaLeatherChestplate db "LEATHER CHESTPLATE", 0
+gnpExpPlanks     db "CRAFTED PLANKS", 0
+gnpExpBricks     db "CRAFTED STONE BRICKS", 0
+gnpExpTunic      db "CRAFTED LEATHER TUNIC", 0
+gnpExpWoodPick   db "CRAFTED WOOD PICK", 0
+align 8
+craftAliasNames:
+    dq szCaPlank, szCaWood, szCaWooden, szCaStone, szCaBrick, szCaMossy, szCaChiseled, szCaTunic, szCaLeather, szCaSticks, szCaBricks, szCaWoodenPick, szCaArmor, szCaLeatherArmor, szCaChestplate, szCaLeatherChestplate
+craftAliasRecipes:
+    dd 0, 4, 4, 5, 7, 10, 11, 9, 9, 3, 7, 4, 9, 9, 9, 9
+gnpUnderPick    db "/give stone_pick 1", 0
+gnpDashBricks   db "/give stone-bricks 3", 0
+gnpDoubleUnder  db "/give leather__tunic 1", 0
+gnpNsStone      db "/give minecraft:stone 5", 0
+gnpNsUpperPick  db "/give Minecraft:Stone_Pick 1", 0
+gnpNsChisel     db "/give MINECRAFT:chiseled_sandstone 4", 0
+gnpNsOnly       db "/give minecraft: 1", 0
+gnpNsBad        db "/give minecraft:stone block 1", 0
+gnpUnderUnknown db "/give stone_pickaxe 1", 0
+gnpAliasCobble  db "/give cobble 3", 0
+gnpAliasWood    db "/give wood_pickaxe 1", 0
+gnpAliasWooden  db "/give wooden-pickaxe 1", 0
+gnpAliasStone   db "/give stone_pickaxe 1", 0
+gnpAliasTunic   db "/give tunic 1", 0
+gnpAliasPork    db "/give pork 4", 0
+gnpAliasPlank   db "/give plank 4", 0
+gnpAliasBrick   db "/give brick 8", 0
+gnpAliasMossy   db "/give mossy 6", 0
+gnpAliasChiseled db "/give chiseled 5", 0
+gnpAliasWoodenPick db "/give wooden_pick 1", 0
+gnpAliasMossyCobble db "/give mossy_cobble 6", 0
+gnpAliasStoneBrick db "/give stone_brick 6", 0
+gnpAliasChiseledSand db "/give chiseled_sand 5", 0
+gnpAliasBricks  db "/give bricks 6", 0
+gnpAliasSticks  db "/give sticks 8", 0
+gnpAliasApples  db "/give apples 3", 0
+gnpAliasPorkchops db "/give porkchops 4", 0
+gnpAliasArmor   db "/give armor 1", 0
+gnpAliasChestplate db "/give chestplate 1", 0
+gnpAliasLeatherArmorGive db "/give LeAtHeR_aRmOr 1", 0
+gnpAliasLeatherChestplateGive db "/give Minecraft:LeAtHeR-cHeStPlAtE 1", 0
+gnpAliasLogs    db "/give logs 4", 0
+gnpAliasSandstones db "/give sandstones 2", 0
+gnpAliasPickOnly db "/give pickaxe 1", 0
+gnpCrWood       db "/craft wood_pick", 0
+gnpCrNsDash     db "/craft minecraft:wood-pick", 0
+gnpCrMultiSep   db "/craft   WOOD___PICK  ", 0
+gnpCrStone      db "/craft stone_pick", 0
+gnpCrBadPickaxe db "/craft stone_sword", 0
+gnpCrPlank      db "/craft plank", 0
+gnpCrWoodPickaxe db "/craft wood_pickaxe", 0
+gnpCrWoodenPickaxe db "/craft wooden-pickaxe", 0
+gnpCrStonePickaxe db "/craft stone-pickaxe", 0
+gnpCrBrick      db "/craft brick", 0
+gnpCrMossy      db "/craft mossy", 0
+gnpCrChiseled   db "/craft chiseled", 0
+gnpCrTunic      db "/craft tunic", 0
+gnpCrLeather    db "/craft leather", 0
+gnpCrSticks     db "/craft Minecraft:Sticks", 0
+gnpCrBricks     db "/craft bricks", 0
+gnpCrWoodenPickCraft db "/craft wooden_pick", 0
+gnpCrArmor      db "/craft armor", 0
+gnpCrChestplate db "/craft chestplate", 0
+gnpCrLeatherChestplate db "/craft Minecraft:LeAtHeR-cHeStPlAtE", 0
+gnpCrLeatherArmor db "/craft leather_armor", 0
+gnpCrEmptyNs    db "/craft minecraft:", 0
+tfFreeze        db "/time freeze", 0
+tfFreezeMixed   db "/time   FrEeZe   ", 0
+tfFreezePrefix  db "/timefreeze", 0
+tfResume        db "/time resume", 0
+tfResumeMixed   db "/time ReSuMe ", 0
+tfResumePrefix  db "/timeresume", 0
+tfDayFrozen     db "/time day", 0
+tfNumFrozen     db "/time 50", 0
+tfBadFreezeX    db "/time freeze x", 0
+tfBadFreezeLong db "/time freezex", 0
+tfBadResumeSpace db "/time re sume", 0
+tfBadFrozen     db "/time frozen", 0
+tfBadResume1    db "/time resume1", 0
+tfBadFreeze1    db "/time freeze 1", 0
+tfBadFreezeDash db "/time freeze-x", 0
+tfBadResumeCase db "/time resumex", 0
+tfSunrise       db "/time sunrise", 0
+tfSunriseCaps   db "/time   SUNRISE   ", 0
+tfSunset        db "/time SUNSET", 0
+tfSunsetLower   db "/time sunset", 0
+tfBadSunriseX   db "/time sunrise x", 0
+tfBadSunsetX    db "/time sunsetx", 0
+tfMidday        db "/time midday", 0
+tfMiddayCaps    db "/time   MIDDAY   ", 0
+tfBadMiddayX    db "/time middayx", 0
+tfSunup         db "/time sunup", 0
+tfSunupCaps     db "/time   SUNUP   ", 0
+tfSundown       db "/time SUNDOWN", 0
+tfSundownLower  db "/time sundown", 0
+tfBadSunupX     db "/time sunup x", 0
+tfBadSundownX   db "/time sundownx", 0
+tfMorning       db "/time morning", 0
+tfEvening       db "/time evening", 0
+tfBadMorningX   db "/time morningx", 0
+tfDaybreak      db "/time daybreak", 0
+tfBadDaybreakX  db "/time daybreakx", 0
+tfTwilight      db "/time TwiLight", 0
+tfNoontime      db "/time   noonTime  ", 0
+tfBadTwilightX  db "/time TwiLightx", 0
+tfDawning       db "/time DAwNiNg", 0
+tfEventide      db "/time  Eventide  ", 0
+tfBadDawningX   db "/time dawningx", 0
+tfBadEventideX  db "/time eventidex", 0
+tfNightfall     db "/timeNightFall  ", 0
+tfBadNightfallX db "/time nightfallx", 0
+tfBadNightfallY db "/time nightfalx", 0
+szNightfallUpper db "NIGHTFALL", 0
+tfEvenfall      db "/time  EvenFall  ", 0
+tfBadEvenfallX  db "/time evenfallx", 0
+szWnNatural      db "/weather natural", 0
+szWnNaturalCaps  db "/weather   NATURAL   ", 0
+szWnBadX         db "/weather natural x", 0
+szWnBadLong      db "/weather naturalx", 0
+szWnBadShort     db "/weather natura", 0
+szWnBadDigit     db "/weather natural1", 0
+szWnBadUpperX    db "/weather NATURALX", 0
+szWnBadMulti     db "/weather clear natural", 0
+szWnBadNum       db "/weather natural 1", 0
+szWnBadJoin      db "/weathernatural", 0
+szWnAuto         db "/weather auto", 0
+szWnAutoCaps     db "/weather   AUTO   ", 0
+szWnAuto1        db "/weather auto 1", 0
+szWnOff          db "/weather off", 0
+szWnOffCaps      db "/weather   OFF   ", 0
+szWnOff1         db "/weather off 1", 0
+szWtBadOff       db "/weather off 1", 0
+szWnNone         db "/weather none", 0
+szWnNoneCaps     db "/weather   NONE   ", 0
+szWnNone1        db "/weather none 1", 0
+szWtBadNone      db "/weather none 1", 0
+szWtBadAuto      db "/weather auto 1", 0
+szWtRain5        db "/weather rain 5", 0
+szWtClear        db "/weather clear", 0
+szWtSnowHalf     db "/weather snow 1", 0
+szWtRain2        db "/weather rain 2", 0
+szWtSnow05       db "/weather snow 1", 0
+szWtRain10       db "/weather rain 10", 0
+szWtBadDec       db "/weather snow 1.5", 0
+szWtBadZero      db "/weather clear 0", 0
+szWtBadBig       db "/weather clear 3601", 0
+szWtBadNeg       db "/weather clear -1", 0
+szWtBadJunk      db "/weather clear 10x", 0
+szWtBadExtra     db "/weather clear 5 extra", 0
+szWtBadTwo       db "/weather clear 1 2", 0
+szWtSunny        db "/weather sunny", 0
+szWtRainy        db "/weather rainy", 0
+szWtSnowy        db "/weather snowy", 0
+szWtSunny2       db "/weather sunny 2", 0
+szWtRainy2       db "/weather rainy 2", 0
+szWtSnowy2       db "/weather snowy 2", 0
+szWtStorm        db "/weather storm", 0
+szWtStorm2       db "/weather storm 2", 0
+szWtBadStormZero db "/weather storm 0", 0
+szWtBadStormNeg  db "/weather storm -1", 0
+szWtBadStormJunk db "/weather storm 10x", 0
+szWtHail         db "/weather HaIl", 0
+szWtHail2        db "/weather  HaIl 2", 0
+szWtBadHailZero  db "/weather HaIl 0", 0
+szWtBadHailNeg   db "/weather HaIl -1", 0
+szWtBadHailJunk  db "/weather HaIl 10x", 0
+wtDtOne          dd 1.0
+wtDtHalf         dd 0.5
 chpH0           db "HIST-00", 0
 chpH1           db "HIST-01", 0
 chpH2           db "HIST-02", 0
@@ -31601,7 +38236,7 @@ chpSnapAddrs:
     dq chatRx, chatSent, wndChars, chatGiveBig, quadCount, worldRebuildCount
     dq mobHits, mobKilled, mobHurt, itemPicked, itemSpawned, zombieTicks
     dq pHealth, pX, pY, pZ, pYaw, pPitch, selSlot, selBlock, partNext, pSpd
-    dq chatSwallow, chatHistTotal, chatHistPos, chatHistDraftLen
+    dq chatSwallow, chatHistTotal, chatHistPos, chatHistDraftLen, chatCursor
 
 ; ---- M143 tprel_probe: /tp relative-coordinate inputs and snapshot table
 tprCmdAbs        db "/tp 30 26 30", 0
@@ -31619,6 +38254,8 @@ tprCmdRelPrefix  db "/tp~2 ~1 ~-3", 0
 tprCmdRelZero    db "/tp ~0 ~0 ~0", 0
 tprCmdHugePos    db "/tp ~99999999999999999999 ~99999999999999999999 ~99999999999999999999", 0
 tprCmdHugeNeg    db "/tp ~-99999999999999999999 ~-99999999999999999999 ~-99999999999999999999", 0
+tprCmdNegUp      db "/tp ~2 ~ ~", 0
+tprCmdNegMix     db "/tp ~ ~1 ~-3", 0
 
 tprOldBad1       db "/tp -1 26 30", 0
 tprOldBad2       db "/tp 30 26", 0
@@ -31801,6 +38438,11 @@ timeNameProof resd 1
 pickBlockProof resd 1
 chatHistProof resd 1
 tprelProof resd 1
+chatEditProof resd 1
+giveNameProof resd 1
+timeFreezeProof resd 1
+weatherNaturalProof resd 1
+weatherTimedProof resd 1
 spiderFlatX resd 1
 spiderFlatY resd 1
 spiderFlatZ resd 1
@@ -31813,6 +38455,20 @@ saveProbeSel resd 1
 saveProbeSlot resd 1
 reachSave resd 1
 probeSlot resd 1
+probeFoodSave resd 1
+probeSatSave  resd 1
+probeExhSave  resd 1
+probeHealSave resd 1
+probeEyeWetSave resd 1
+probeSuffExhSave resd 1
+probeSuffSfxSave resd 1
+probeBreathExhSave resd 1
+probeBreathSfxSave resd 1
+probeQolHealAccSave resd 1
+probeSuffDeathsSave resd 1
+probeRegenAccSave resd 1
+probeSuffAccSave resd 1
+probeSprintSave resd 1
 probeCraft resd 1
 probeQuads resd 1
 probeOut resd 1

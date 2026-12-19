@@ -14,6 +14,6 @@ plus one copy of the NASM assembler.
 | `check_tables.py` | 57 static table-size checks, run by every build. |
 | `unpack_blocks.py` | Extracts eleven block textures from *your own* Minecraft 1.7.10 client jar. |
 | `rgba2png.ps1` | Converts a grab RGBA dump to PNG. |
-| `shots.ps1` | Regenerates all 22 screenshots in `docs/screenshots/` from a built exe. |
+| `shots.ps1` | Regenerates the 27 screenshots in `docs/screenshots/` from a built exe: 26 textured captures plus the procedural-atlas fallback. When real textures are installed it refreshes the textured captures and keeps the committed `18-procedural-atlas.png`. |
 
 No Minecraft assets are stored here; see `assets/README.md`.
